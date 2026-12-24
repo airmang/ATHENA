@@ -13,6 +13,7 @@ export default defineConfig({
   themeConfig: {
     logo: '/icon-small.png',
     nav: [
+      { text: '소개', link: '/소개' },
       { text: '사용 안내', link: '/시작하기' },
       { text: '개인정보 가리기', link: '/가리기' },
       { text: 'RPP 규격', link: '/RPP' },
@@ -21,9 +22,11 @@ export default defineConfig({
     sidebar: [
       { text: '시작', items: [
         { text: '아테나', link: '/' },
+        { text: '소개', link: '/소개' },
         { text: '시작하기', link: '/시작하기' },
         { text: '화면 둘러보기', link: '/화면' },
         { text: '자주 묻는 것', link: '/자주-묻는-것' },
+        { text: '로드맵', link: '/로드맵' },
       ] },
       { text: '개인정보 가리기', items: [
         { text: '가리기가 하는 일과 한계', link: '/가리기' },
@@ -38,7 +41,7 @@ export default defineConfig({
         { text: '검산', link: '/검산' },
         { text: '학교 양식과 공통 자료', link: '/학교-양식' },
         { text: '오늘과 학교 일정', link: '/오늘과-학교-일정' },
-        { text: '정해 둔 시간', link: '/정해-둔-시간' },
+        { text: '예약한 일', link: '/예약한-일' },
         { text: '내 도구', link: '/내-도구' },
         { text: '배운 것과 담당', link: '/배운-것' },
       ] },

@@ -21,7 +21,7 @@ const {ENGINE, PYTHON, SCHOOL, SCHOOL_PYTHON, HWPX_PYTHON, HERMES, BUNDLED, Work
 const {Box, PLAIN} = require('./box.cjs')
 
 const TIMED = 'timed' // 엔진의 예약이 때가 됐다고 알리는 통로의 이름. 일의 번호와 겹치지 않는다
-// 매주 하는 기억 정리. 정해 둔 때의 일 하나로 넣으므로 교사가 목록에서 보고 고치거나 끄거나 지운다. 합친 글은 옛 기억에 있던 말이라 확장의 근거 검사를 지난다.
+// 매주 하는 기억 정리. 예약한 일 하나로 넣으므로 교사가 목록에서 보고 고치거나 끄거나 지운다. 합친 글은 옛 기억에 있던 말이라 확장의 근거 검사를 지난다.
 const TIDY = '매주 하는 기억 정리입니다. 저장된 기억을 살펴 겹치는 것은 하나로 합치고, 지난 학년도의 담당처럼 이제 맞지 않는 것과 서로 어긋나는 것은 빼 주세요. 고칠 때는 memory 한 번에 operations로 remove(옛것)와 add(새 글 전체)를 함께 보냅니다. 기억에 없던 내용은 보태지 말고, [학교 규칙]은 건드리지 마세요. 무엇을 합치고 뺐는지 짧게 알려 주고, 정리할 것이 없으면 한 줄로 답해 주세요.'
 const TIDY_MIN = 4 // 기억이 이만큼 쌓이면 정리를 넣는다. 그 전에는 정리할 것이 없고, 정해 둔 것이 없으면 엔진의 예약도 건드리지 않는다
 const needsTimedReview = s => s.protect !== false && s.checked !== true && s.text !== TIDY
@@ -915,7 +915,7 @@ class Works extends EventEmitter {
         if (work.state === 'failed' && work.fail?.kind === 'usage') this.#await(work).catch(console.error)
         this.emit('end', work); if (held) { work.state = held; this.save(work); this.emit('held', work) } delete work.unsent; if (!this.running.size) this.emit('idle')
         // 줄 세운 말을 전한다. 메인 대화는 시킨 일이 모두 끝나 결과를 받은 뒤에 전한다.
-        // 교사 없이 연 일(정해 둔 때)은 메인 대화에 남아 있던 말을 대신 보내지 않는다. 그 뒤 정해 둔 때의 다음 회차를 본다.
+        // 교사 없이 연 일(예약한 일)은 메인 대화에 남아 있던 말을 대신 보내지 않는다. 그 뒤 예약한 일의 다음 회차를 본다.
         setImmediate(() => { for (const w of new Set([work, ...(work.timed && work.messages.filter(m => m.who === 'teacher').length === 1 ? [] : [this.works.get(MAIN)])])) this.#next(w); this.ring() })
       }
     }
@@ -1101,7 +1101,7 @@ class Works extends EventEmitter {
       const seats = Object.fromEntries(roles.map(r => [r.label, r.seat]))
       const handed = new Map(), seat = () => { const list = Object.values(seats).filter(s => [...handed.values()].some(v => v.includes(s))); if (list.join() !== (work.seats || []).join()) { if (list.length) work.seats = list; else delete work.seats; this.save(work) } }
       const balked = line.missed; line.missed = false
-      // 보호를 끈 일에서 헤르메스가 지우기나 일 폴더 밖 고치기처럼 되돌리기 어려운 명령을 해도 되는지 묻는다. 정해 둔 때의 일은 답할 사람이 없어 하지 않는다.
+      // 보호를 끈 일에서 헤르메스가 지우기나 일 폴더 밖 고치기처럼 되돌리기 어려운 명령을 해도 되는지 묻는다. 예약한 일은 답할 사람이 없어 하지 않는다.
       const onPermit = work.protect || work.timed ? null : ({id, text, always}, answer) => {
         this.permits.set(work.id, [...(this.permits.get(work.id) || []), {id, text, always, answer}]); this.#permitted(work); this.emit('permit', work)
       }
@@ -1169,7 +1169,7 @@ class Works extends EventEmitter {
       ...(work.id ? [browser(path.join(this.root, '..', '브라우저', work.id), desk, () => this.#warn(work, '브라우저'), from => this.take(work, from))] : []),
       server('hwpx-tools', HWPX_PYTHON, 'hwpx_tools.py', {})] // python-hwpx-automation의 한글 문서 도구 전부
   }
-  // 정해 둔 때에 하는 일(schedule.cjs). 때는 엔진의 예약이 재고, 일은 여기서 평소 보내는 길(start)로 한다.
+  // 예약한 일(schedule.cjs). 때는 엔진의 예약이 재고, 일은 여기서 평소 보내는 길(start)로 한다.
   // 앱을 켤 때 한 번 부른다. 꺼져 있던 동안 지난 때를 가리고 엔진의 작업을 목록에 맞춘다. 정해 둔 적이 없으면 아무것도 하지 않는다.
   clock() {
     this.#resume()
@@ -1221,7 +1221,7 @@ class Works extends EventEmitter {
     } catch (error) { console.error(error) }
     return ''
   }
-  // 기억이 쌓이면 기억 정리를 정해 둔 때에 한 번만 넣는다(금요일 16:30). 교사가 지우거나 고친 뒤에는 다시 넣지 않는다. 넣었으면 참.
+  // 기억이 쌓이면 기억 정리를 한 번만 예약해 둔다(금요일 16:30). 교사가 지우거나 고친 뒤에는 다시 넣지 않는다. 넣었으면 참.
   #tidy() {
     if (this.hermes.tidied() || this.hermes.memory().length < TIDY_MIN) return false
     try { this.timed.keep({text: TIDY, kind: 'weekly', time: '16:30', days: [5], protect: true}, this.ai) } catch (error) { if (!(error instanceof WorkError)) console.error(error); return false } // 스무 개가 차 있거나 목록 파일이 깨졌으면 다음에 다시 해 본다
@@ -1647,7 +1647,7 @@ class Works extends EventEmitter {
       if (left.some(key => key !== 'soul')) throw new WorkError('가리지 못한 말이 있어 보내지 않았습니다.')
     }
     // 이번에 보내는 글(text)이 교사가 직접 친 그 말일 때만 교사의 말로 적는다. 메인 대화가 시킨 말(via), 앱이 이어서 시키는 말(다른 문서 맞추기),
-    // 앱이 넣어 둔 기억 정리 글은 적지 않는다. 교사가 적어 둔 정해 둔 때의 글은 교사의 말이다.
+    // 앱이 넣어 둔 기억 정리 글은 적지 않는다. 교사가 적어 둔 예약 글은 교사의 말이다.
     const own = last && !last.via && last.text !== TIDY && options.text === last.text
     const run = this.running.get(work.id), placed = run.placed ??= new Map() // 보내지 않고 다시 만들면(#fresh) 먼저 놓은 자료는 또 놓지 않는다. 그것도 이번에 보낸 것으로 남긴다
     for (const {at = '', name, text, form, unread} of out.files) placed.set(`${at}/${name}`, {name, text, form, unread})
@@ -2567,7 +2567,7 @@ class Works extends EventEmitter {
   // 그 사이 한글에서 저장한 내용을 덮어쓰지 않는다.
   // hold: AI가 고친 것. 편집 전 확인하기를 켰고 있던 문서를 고친 것이면, 교사의 파일도 판 목록도 그대로 두고 문서에 기다리는 판(doc.pending)으로만 적어 둔다.
   // 판 목록에는 교사의 파일에 들어간 판만 있어, 검산, 도구, 내보내기, 다음 요청은 적용된 것만 본다.
-  // 새 문서, 정해 둔 때의 일, 도구, 교사가 직접 누른 되돌리기는 묻지 않는다.
+  // 새 문서, 예약한 일, 도구, 교사가 직접 누른 되돌리기는 묻지 않는다.
   #publish(work, doc, made, {hold = false, ...extra}) {
     const source = this.folder(work, VERSIONS, made.file), target = this.folder(work, RESULTS, doc.name), latest = doc.versions.at(-1)
     const version = {n: made.n, file: made.file, hash: hash(source), at: now(), ...(latest?.setuk && {setuk: true}), ...extra}

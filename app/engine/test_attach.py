@@ -14,7 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "aegis/attach"))
 import privacy
 from room import Fault, Gone, Guard, Room, named
-from run import for_codex, straight
+from run import for_codex, own_env, straight
 
 
 def test_windows_shim_is_opened_past_cmd(tmp_path):
@@ -519,3 +519,21 @@ def test_기다리다_멈춘_말은_보내지_않는다(room):
     assert room.answer(event, lambda: True) == {} and room.answer(wake, lambda: True) == {"text": None}
     room.answer(event)
     assert "[학생1]" in room.answer(wake)["text"]
+
+
+def test_앱_안에서_열어도_앱이_넘긴_값을_물려주지_않는다(monkeypatch):
+    for name in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "9")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "가")
+    assert own_env()["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "9"  # 터미널에서 선생님이 정한 값은 둔다
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "claude-desktop")
+    assert [k for k in own_env() if k.startswith("CLAUDE")] == ["CLAUDE_CONFIG_DIR"]
+
+
+def test_문을_지나지_않은_대화는_도구_앞에서_멈춘다(room):
+    room.passed = False
+    ask = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+    assert room.answer(ask)["continue"] is False and "거치지 않고" in room.report() and "거치지 않고" in say(room, "안녕")["reason"]
+    room.passed = True
+    assert room.answer(ask) == {}

@@ -1,4 +1,4 @@
-// 정해 둔 때에 하는 일. 때를 재는 것은 헤르메스 엔진의 예약(hermes cron)이 맡고, 일은 앱이 평소 보내는 길로 한다.
+// 예약한 일. 때를 재는 것은 헤르메스 엔진의 예약(hermes cron)이 맡고, 일은 앱이 평소 보내는 길로 한다.
 // 엔진에는 "때가 됐다"고 앱에 알리기만 하는 스크립트 작업을 건다(AI 없음). 할 말은 엔진에 두지 않고 앱의 이 파일에만 둔다.
 // 엔진의 작업은 이 목록에서 만들어 내는 것이라, 둘이 다르면 늘 이 목록에 맞춘다(sync).
 const {randomUUID} = require('node:crypto')
@@ -33,7 +33,7 @@ class Schedules {
   constructor(data, {cron, home}) { Object.assign(this, {file: path.join(data, '정해 둔 때.json'), cron, home}) }
   list() {
     if (!fs.existsSync(this.file)) return []
-    try { return JSON.parse(fs.readFileSync(this.file, 'utf8')) } catch { throw new WorkError('정해 둔 시간을 적어 둔 파일을 읽지 못했습니다. 파일은 고치지 않고 그대로 두었습니다.') }
+    try { return JSON.parse(fs.readFileSync(this.file, 'utf8')) } catch { throw new WorkError('예약한 일을 적어 둔 파일을 읽지 못했습니다. 파일은 고치지 않고 그대로 두었습니다.') }
   }
   #keep(list) { fs.writeFileSync(this.file + '.tmp', JSON.stringify(list, null, 1)); fs.renameSync(this.file + '.tmp', this.file) }
   // 화면에 보일 목록. 다음에 하는 때와 때를 읽기 쉬운 말로 붙인다.
@@ -42,7 +42,7 @@ class Schedules {
   keep({id, text, kind, time, date = '', days = [], with: more = false, protect = true, hide = [], free = [], checked, on = true}, ai, now = new Date(), toggle = false) {
     const list = this.list(), old = id && list.find(s => s.id === id)
     if (id && !old) throw new WorkError('이미 지운 일입니다.')
-    if (!old && list.length >= MOST) throw new WorkError(`정해 둔 일은 ${MOST}개까지 둘 수 있습니다.`)
+    if (!old && list.length >= MOST) throw new WorkError(`예약은 ${MOST}개까지 둘 수 있습니다.`)
     const s = {...old, id: old?.id || randomUUID().slice(0, 8), text: String(text ?? '').trim(), kind, time, date: kind === 'once' ? date : '', days: kind === 'weekly' ? [...new Set(days)].sort() : [],
       with: Boolean(more), protect: Boolean(protect), hide, free, checked, on: Boolean(on), ai, seen: now.toISOString()}
     if (!s.text) throw new WorkError('할 일을 적어 주세요.')

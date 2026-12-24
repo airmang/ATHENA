@@ -52,7 +52,7 @@ class Hermes {
     const [program, ...before] = [].concat(command)
     this.waker?.kill() // 켜기를 기다리던 것은 그만둔다. 켜지던 엔진은 아래 명령이 끈다
     // --yes가 없으면 헤르메스는 하던 말이 남아 있을 때 끄지 않고 끝낸다. 그러면 새 로그인과 확장이 듣지 않는다.
-    // 다 끈 뒤에는 다시 켤 수 있다. 정해 둔 때가 있으면 대화가 없어도 엔진이 켜져 있어야 한다
+    // 다 끈 뒤에는 다시 켤 수 있다. 예약한 일이 있으면 대화가 없어도 엔진이 켜져 있어야 한다
     return new Promise(resolve => spawn(program, [...before, 'gateway', 'stop', '--yes'], {env: this.env(), windowsHide: true, stdio: 'ignore', timeout: this.patience * 1000}).on('close', resolve).on('error', resolve)).then(() => { this.waking = null })
   }
   // 엔진(게이트웨이)을 미리 켠다. 헤르메스가 첫 대화를 열 때 스스로 켜는 것과 같은 명령이고, 이미 켜져 있으면 바로 끝난다.
@@ -61,7 +61,7 @@ class Hermes {
     const [program, ...before] = [].concat(command)
     return this.waking ??= new Promise(resolve => { this.waker = spawn(program, [...before, 'gateway', 'attach', '--start', '--timeout', '120'], {env: this.env(), windowsHide: true, stdio: 'ignore', timeout: 150000}).on('close', resolve).on('error', resolve) })
   }
-  // 엔진의 예약 명령(hermes cron ...)을 돌리고 적힌 글을 준다. 정해 둔 때(schedule.cjs)가 쓴다.
+  // 엔진의 예약 명령(hermes cron ...)을 돌리고 적힌 글을 준다. 예약한 일(schedule.cjs)이 쓴다.
   cron(command, args) {
     const [program, ...before] = [].concat(command)
     return new Promise((resolve, reject) => {
@@ -468,7 +468,7 @@ class Hermes {
     fs.mkdirSync(this.#checked(), {recursive: true}); fs.writeFileSync(file + '.tmp', JSON.stringify({last: now, list: [...list, ...changes].slice(-HISTORY)})); fs.renameSync(file + '.tmp', file)
   }
   history() { try { return JSON.parse(fs.readFileSync(this.#checked('기억 내역.json'), 'utf8')).list.slice().reverse() } catch { return [] } }
-  // 기억 정리를 정해 둔 때에 넣었는지. 다른 PC로 옮길 때 확인한 것과 함께 간다.
+  // 기억 정리를 예약해 두었는지. 다른 PC로 옮길 때 확인한 것과 함께 간다.
   tidied(set) { const file = this.#checked('기억 정리.json'); if (set) { fs.mkdirSync(this.#checked(), {recursive: true}); fs.writeFileSync(file, '{}') } return fs.existsSync(file) }
   // 교사가 한 일로 기억을 바꾼다. 그 전에 AI가 바꾼 것을 먼저 적어, 누가 바꿨는지 섞이지 않게 한다.
   #byTeacher(change) { this.#history('AI'); try { return change() } finally { this.#history('교사') } }

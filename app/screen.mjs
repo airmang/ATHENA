@@ -550,7 +550,7 @@ function drawSummary(now) {
 const unveil = () => { if (document.body.classList.contains('result') && !$('paper').checkVisibility()) shut(true) } // 좁은 창에서는 옆자리가 문서 칸에 선다. 문서를 보려는 때는 옆자리를 닫는다
 function reveal(place) { unveil(); const page = place.closest('[data-page]'); if (page?.hidden) flip(place.ownerDocument.defaultView.frameElement, page.dataset.page); place.scrollIntoView({block: 'center', behavior: 'smooth'}) }
 // 기다리는 것 한 줄의 설명. 첫 화면과 오늘 화면이 같이 쓴다.
-const todoOf = ({w, asks, rules, failed, late}) => { const missed = late.filter(item => !item.go).length; return [asks.length && `정할 것 ${asks.length}개`, rules.length && `저장할지 묻는 학교 규칙 ${rules.length}개`, failed && (w.fail?.short || '끝내지 못함'), missed && `정해 둔 시간에 하지 못한 일 ${missed}개`].filter(Boolean).join(', ') }
+const todoOf = ({w, asks, rules, failed, late}) => { const missed = late.filter(item => !item.go).length; return [asks.length && `정할 것 ${asks.length}개`, rules.length && `저장할지 묻는 학교 규칙 ${rules.length}개`, failed && (w.fail?.short || '끝내지 못함'), missed && `하지 못한 예약 ${missed}개`].filter(Boolean).join(', ') }
 // 아직 아무 말도 없는 화면. 입력칸은 늘 아래에 있고, 위에는 맡기는 법 한 줄과 기다리는 것만 둔다.
 function drawFirst(now) {
   $('first').hidden = Boolean(joining) || (current === MAIN ? Boolean(now?.messages.length) : current != null)
@@ -652,13 +652,13 @@ function stepBox(now) { const box = el('ul', '', {className: 'steps'}), list = n
 let held = []
 const waits = () => works.map(w => ({w, failed: w.state === 'failed', asks: w.state === 'failed' ? [] : asksOf(w), rules: (w.rules || []).map(rule => ({id: w.id, rule})), late: w.late || [], permits: w.permits || []})).filter(x => x.permits.length || x.asks.length || x.rules.length || x.failed || x.late.length)
 const waiting = () => held.reduce((sum, x) => sum + x.permits.length + x.asks.length + x.rules.length + x.failed + x.late.some(item => !item.go), 0)
-// 정해 둔 때에 하지 못한 일. 저절로 하지 않고 한 번에 묶어 묻는다.
+// 예약한 시간에 하지 못한 일. 저절로 하지 않고 한 번에 묶어 묻는다.
 const lateBox = all => {
   const list = all.filter(item => !item.go), using = ais.find(a => a.now)?.id // 하겠다고 한 것은 차례를 기다리는 중이라 다시 묻지 않는다
   if (!list.length) return []
   const box = el('div', '', {className: 'ask'}), row = el('div', '', {className: 'row'}), button = (label, go) => el('button', label, {type: 'button', onclick: () => quiet(call('late', {go, ids: list.map(item => item.id)}))})
   row.append(button('지금 하기', true), button('건너뛰기', false))
-  box.append(el('h2', `정해 둔 시간에 하지 못한 일이 ${list.length}개 있습니다. 지금 할까요?`), ...list.map(item => el('p', `${item.told}: ${item.text.length > 80 ? item.text.slice(0, 80) + '…' : item.text}${item.with ? ' · 학교 양식과 자료도 봄' : ''}${item.protect ? '' : ' · 개인정보 보호 끔'}${item.ai !== using ? ' (정해 둔 뒤에 쓰는 AI가 바뀌었습니다. 실행하면 지금 고른 AI로 합니다.)' : ''}`, {title: item.text})), row)
+  box.append(el('h2', `예약한 시간에 하지 못한 일이 ${list.length}개 있습니다. 지금 할까요?`), ...list.map(item => el('p', `${item.told}: ${item.text.length > 80 ? item.text.slice(0, 80) + '…' : item.text}${item.with ? ' · 학교 양식과 자료도 봄' : ''}${item.protect ? '' : ' · 개인정보 보호 끔'}${item.ai !== using ? ' (예약한 뒤에 쓰는 AI가 바뀌었습니다. 실행하면 지금 고른 AI로 합니다.)' : ''}`, {title: item.text})), row)
   return [box]
 }
 const nameIn = w => w.id === MAIN ? '메인 대화' : w.title
@@ -1596,10 +1596,8 @@ function without(seat, {bad, why}) {
 }
 // 넣자마자 뺀 파일의 까닭이 아직 보이면, 살피다가 뺀 파일의 까닭을 그 아래에 잇는다.
 let refusal = ''
-function refuse(why) {
-  const shown = !$('notice').hidden && refusal && $('notice').firstChild?.textContent === refusal
-  notice(refusal = shown ? `${refusal}\n${why}` : why, true)
-}
+const refusing = () => !$('notice').hidden && refusal && $('notice').firstChild?.textContent === refusal
+function refuse(why) { notice(refusal = refusing() ? `${refusal}\n${why}` : why, true) }
 const questions = (out, ignored, hide = []) => (out.questions || []).filter(q => !ignored.includes(q.key || q.word) && (q.split || !hide.includes(q.word))) // key: 줄이 갈린 말은 앞뒤 글까지 같아야 같은 물음이다
 // 파일에서 실제로 가린 것을 종류별로 센다. 성을 뗀 표시([학생이름1])는 같은 사람이고, 문서에 원래 적힌 [택1]은 세지 않는다.
 const KIND = {전화: '연락처', 전자우편: '이메일'}
@@ -1750,7 +1748,7 @@ function review(ask, {keep = false, scheduled = false, hide = [], free = [], ign
       for (const fake of [...new Set([...(out.text.match(/\[[가-힣]+\d+\]/g) || []).filter(mark => !typed(mark)), ...(out.files.map(f => f.text).join('\n').match(/\[[가-힣]+\d+\]/g) || [])])].filter(mark => out.marks.includes(mark))) { const kind = fake.slice(1).replace(/\d+\]$/, ''); if (!kind.endsWith('이름') || kind === '이름') kinds[kind] = (kinds[kind] || 0) + 1 }
       const counted = Object.entries(kinds).map(([kind, n]) => `${kind} ${n}개`).join(', '), total = Object.values(kinds).reduce((a, b) => a + b, 0)
       unsure = new Set(out.pairs.filter(p => p.unsure).map(p => p.fake)); for (const p of out.pairs) if (p.unsure) tally.seen.add(p.real)
-      box.querySelector('.to').textContent = (keep ? `${keep}에 넣어 둡니다. 원래 글은 이 PC에만 두고 앞으로 맡기는 일마다 아래처럼 이름과 연락처를 가린 사본을 그 일의 AI가 봅니다. 개인정보 보호를 끈 일에는 원래 글을 그대로 보냅니다. [학생1] 같은 표시는 일마다 달라질 수 있습니다.` : scheduled ? `정해 둔 시간에 ${out.ai}에 보냅니다. 그때는 다시 확인하지 않습니다.` : `받는 곳: ${out.ai}. 아래처럼 보냅니다.`) + (out.sensitive ? ' 상담, 학교폭력, 건강처럼 민감한 내용이 있습니다.' : '')
+      box.querySelector('.to').textContent = (keep ? `${keep}에 넣어 둡니다. 원래 글은 이 PC에만 두고 앞으로 맡기는 일마다 아래처럼 이름과 연락처를 가린 사본을 그 일의 AI가 봅니다. 개인정보 보호를 끈 일에는 원래 글을 그대로 보냅니다. [학생1] 같은 표시는 일마다 달라질 수 있습니다.` : scheduled ? `예약한 시간에 ${out.ai}에 보냅니다. 그때는 다시 확인하지 않습니다.` : `받는 곳: ${out.ai}. 아래처럼 보냅니다.`) + (out.sensitive ? ' 상담, 학교폭력, 건강처럼 민감한 내용이 있습니다.' : '')
       const going = scheduled ? '하신 말' : '자료 ' + out.files.length + '개'
       if (own) { const words = out.questions || []; for (const q of words) if (!q.split) asked.set(q.word, q); found = new Set(words.filter(q => !q.split).map(q => q.word)); splits = words.filter(q => q.split); drawQuestions() }
       box.querySelector('.count').textContent = (counted ? `${going}에서 ${total}개를 가려 ${keep ? '넣어 둡니다' : '보냅니다'}: ${counted}.` : `${going}에서 가린 것이 없습니다. 이름이나 연락처가 그대로 보이면 아래에 적어 주세요.`) + (unsure.size ? ` 이름인지 확실하지 않은 ${unsure.size}개는 노랗게 표시했습니다.` : '')
@@ -1791,7 +1789,7 @@ function review(ask, {keep = false, scheduled = false, hide = [], free = [], ign
     box.onclose = () => done(null)
     const title = keep ? '넣기 전 확인' : scheduled ? '예약 전 확인' : '자료 확인'
     box.querySelector('header strong').textContent = title; box.setAttribute('aria-label', title)
-    box.querySelector('.go').textContent = keep ? '넣어 두기' : scheduled ? '정해 두기' : '닫기'
+    box.querySelector('.go').textContent = keep ? '넣어 두기' : scheduled ? '예약하기' : '닫기'
     box.querySelector('.to').textContent = ''
     box.tabIndex = -1
     if (own) {
@@ -1971,9 +1969,9 @@ $('input').onkeydown = event => {
   const next = event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing && suggested()
   if (next) { event.preventDefault(); $('input').value = next; hint() }
 }
-// 고르는 사이 다른 일로 옮겼으면 고를 때 보던 일의 쓰다 만 글에 넣는다.
+// 고르는 사이 다른 일로 옮겼으면 고를 때 보던 일의 쓰다 만 글에 넣는다. 앞서 넣다가 뺀 파일의 알림은 지운다. 보호를 끄고 다시 넣으면 그 파일도 들어간다.
 const guarded = seat => seat !== 'bare' && works.find(w => w.id === seat)?.protect !== false
-const add = (job, seat = place) => quiet(job.then(list => list.length ? call('sift', {files: list, protect: guarded(seat)}) : {files: []}).then(({files: list, why}) => { if (why) refuse(why); const kept = seat === place ? {files} : drafts.get(seat) || {text: '', files: []}, all = [...new Set([...kept.files, ...list])]; if (seat === place) files = all; else drafts.set(seat, {...kept, files: all}); draw() }))
+const add = (job, seat = place) => quiet(job.then(list => list.length ? call('sift', {files: list, protect: guarded(seat)}) : {files: []}).then(({files: list, why}) => { if ((list.length || why) && refusing()) hush(); if (why) refuse(why); const kept = seat === place ? {files} : drafts.get(seat) || {text: '', files: []}, all = [...new Set([...kept.files, ...list])]; if (seat === place) files = all; else drafts.set(seat, {...kept, files: all}); draw() }))
 $('attach').onclick = () => add(call('pick'))
 // 파일을 창에 끌어다 놓거나 붙여 넣어도 넣는다. 화면을 찍은 그림은 붙여 넣으면 파일이 된다.
 const dropped = data => [...data?.files || []].map(file => agent.pathOf(file)).filter(Boolean)
@@ -2271,12 +2269,12 @@ const showDuties = async () => { duties = await call('duties'); if ($('duties').
   form.querySelector('.folder').onclick = clear
   $('term').onclick = () => { wanted = 'duties'; quiet(showDuties()) }
 }
-// 정해 둔 때에 하는 일. 때는 엔진의 예약이 재고, 때가 되면 적어 둔 글로 새 일을 연다. 짜임은 맡은 일 화면을 따른다.
+// 예약한 일. 때는 엔진의 예약이 재고, 때가 되면 적어 둔 글로 새 일을 연다. 짜임은 맡은 일 화면을 따른다.
 let timed = [], retiming = '', unarmed = false
 function drawTimed() {
   const box = $('timed'), form = box.querySelector('form'), [save, stop] = form.querySelectorAll('button'), kind = $('tkind').value
   $('tdays').hidden = kind !== 'weekly'; $('tdate').hidden = $('tdate').previousElementSibling.hidden = kind !== 'once'; $('tdate').required = kind === 'once'
-  save.textContent = retiming ? '고쳐 두기' : '정해 두기'; stop.hidden = !retiming
+  save.textContent = retiming ? '고쳐 두기' : '예약하기'; stop.hidden = !retiming
   const on = timed.filter(s => s.on), act = (text, s, onclick) => { const button = el('button', text, {type: 'button', onclick, ariaLabel: `${s.text} ${text}`}); button.dataset.at = `${s.id}/${text}`; return button }
   const change = job => quiet(job.catch(() => {}).then(showTimed)), when = at => new Date(at).toLocaleString('ko-KR', {month: 'long', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit'})
   const edit = s => { retiming = s.id; $('tdo').value = s.text; $('tkind').value = s.kind; $('ttime').value = s.time; $('tdate').value = s.date; $('twith').checked = s.with; $('tprotect').checked = s.protect; for (const day of $('tdays').querySelectorAll('input')) day.checked = s.days.includes(Number(day.value)); drawTimed(); $('tdo').focus() }
@@ -2294,7 +2292,7 @@ function drawTimed() {
   if (retiming && !timed.some(s => s.id === retiming)) { retiming = ''; form.reset() }
   box.querySelector('header b').textContent = `켜 둔 일 ${on.length}개` + (unarmed && on.length ? ' · 이 시간에 시작하도록 예약하지 못했습니다. 아테나를 다시 켜 주세요.' : '')
   const list = box.querySelector('.list'), held = list.contains(document.activeElement) && document.activeElement.dataset.at
-  list.replaceChildren(...(timed.length ? timed.map(row) : [el('p', '아직 정해 둔 일이 없습니다. 왼쪽에 할 일과 시간을 적으면 그때 아테나가 맡아 합니다.')]))
+  list.replaceChildren(...(timed.length ? timed.map(row) : [el('p', '아직 예약한 일이 없습니다. 왼쪽에 할 일과 시간을 적으면 그때 아테나가 맡아 합니다.')]))
   if (held) (list.querySelector(`[data-at="${held}"]`) || box.querySelector('.back')).focus()
 }
 const showTimed = async () => { const got = await call('timed'); timed = got.list; unarmed = got.unarmed; if ($('timed').open || wanted === 'timed') drawTimed(); enter($('timed')) }
@@ -2521,10 +2519,10 @@ function drawBoard() {
   const row = (kind, name, note, button, fail) => { const box = el('div'); box.append(el('small', kind, {className: `kind${fail ? ' fail' : ''}`}), el('b', name), ...(note ? [el('small', note)] : []), ...(button ? [button] : [])); return box }
   const yearHead = el('h2', '이번 주 학교 일정'); yearHead.append(link('학사일정 열기', () => $('year').click()))
   const yearList = el('div'); yearList.append(...(!desk?.year ? [el('p', '학사일정을 받아 두면 여기에 보입니다.')] : events.length ? events.map(e => row(e.day === today ? '오늘' : dateText(e.day), e.name, [e.grades?.length && gradesOf(e), e.note].filter(Boolean).join(' · '))) : [el('p', '남은 학교 일정이 없습니다.')]))
-  // 챙길 것: 선생님을 기다리는 것은 그 일로, 마감이 사흘 안인 맡은 일은 맡기기로, 오늘 정해 둔 시간에 한 일은 결과로 잇는다.
+  // 챙길 것: 선생님을 기다리는 것은 그 일로, 마감이 사흘 안인 맡은 일은 맡기기로, 오늘 예약한 일은 결과로 잇는다.
   const care = [], days = key => Math.round((new Date(`${key}T00:00`) - new Date(now).setHours(0, 0, 0, 0)) / 864e5)
   for (const h of held) { const {w} = h, todo = todoOf(h); if (todo) care.push(row('기다리는 것', nameIn(w), todo, link('열어 보기', () => { if (w.id === MAIN) { side = 'waits'; draw() } else choose(w.id) }), Boolean(h.failed))) }
-  // 끝났는데 아직 열어 보지 않은 일. 기다리는 것이나 정해 둔 시간에 한 일로 이미 보이는 일은 빼고, 최근 것 다섯까지.
+  // 끝났는데 아직 열어 보지 않은 일. 기다리는 것이나 예약한 일로 이미 보이는 일은 빼고, 최근 것 다섯까지.
   const listed = new Set([...held.map(h => h.w.id), ...works.filter(w => w.timed && dayKey(new Date(w.created)) === today).map(w => w.id)])
   for (const w of works.filter(w => !listed.has(w.id) && isNew(w)).slice(0, 5)) { listed.add(w.id); care.push(row('새 답', nameIn(w), day(w.updated), link('열어 보기', () => choose(w.id)), w.state === 'failed')) }
   // 마지막으로 보던 일. 앱을 켤 때 저절로 열지 않고(오늘이 먼저) 한 번 눌러 잇는다.
@@ -2540,7 +2538,7 @@ function drawBoard() {
   for (const d of (desk?.duties || []).filter(d => !d.done && d.due && days(d.due) <= 3).sort((a, b) => a.due.localeCompare(b.due))) {
     const n = days(d.due); care.push(row(n < 0 ? `마감 ${-n}일 지남` : ['오늘 마감', '마감 내일'][n] || `마감 ${n}일 남음`, d.text, `맡은 일 · ${dateText(d.due)}`, link('맡기기', () => handOver(d)), n < 0))
   }
-  for (const w of works.filter(w => w.timed && w.state !== 'working' && dayKey(new Date(w.created)) === today)) care.push(row('정해 둔 시간', w.title, w.state === 'failed' ? w.fail?.short || '끝내지 못함' : kept[w.state] || '끝남', link('결과 보기', () => choose(w.id)), w.state === 'failed'))
+  for (const w of works.filter(w => w.timed && w.state !== 'working' && dayKey(new Date(w.created)) === today)) care.push(row('예약한 일', w.title, w.state === 'failed' ? w.fail?.short || '끝내지 못함' : kept[w.state] || '끝남', link('결과 보기', () => choose(w.id)), w.state === 'failed'))
   const careList = el('div'); careList.append(...(care.length ? care : [el('p', desk ? '지금은 챙길 것이 없습니다.' : '')]))
   // 30초마다 다시 그려도 누르려던 단추에 초점을 남긴다.
   for (const button of [...weekBox, yearHead, careList].flatMap(x => [...x.querySelectorAll('button')])) button.dataset.at = `${button.parentElement.querySelector('b')?.textContent || ''}/${button.textContent}`

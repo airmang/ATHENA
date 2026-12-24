@@ -8,7 +8,7 @@ const {pipeline} = require('node:stream/promises')
 const {WorkError, document, SOURCES, RESULTS, VERSIONS} = require('./document.cjs')
 
 const MARK = 'ATHENA-MOVE-1\n', TAG = 16, STAGE = '.옮겨 오는 중', NEW = '.새것', OLD = '.옮기기 전', NONE = '.없던 것', STALE = '.사본 비울 것'
-// 옮기는 것: 일, 학교 양식, 학사일정(학교와 인증키), 맡은 일과 마감, 정해 둔 때(꺼진 채로), 배운 것(기억과 스킬, 꺼 둔 것, 확인한 기록).
+// 옮기는 것: 일, 학교 양식, 학사일정(학교와 인증키), 맡은 일과 마감, 예약한 일(꺼진 채로), 배운 것(기억과 스킬, 꺼 둔 것, 확인한 기록).
 // 옮기지 않는 것: AI 로그인과 고른 AI, 학교 AI 주소와 시간표 폴더(PC와 학교 망마다 달라 새 PC에서 다시 정한다), 지운 것, 엔진의 대화 기록, AI가 보던 가명 사본.
 const DATA = ['가리개/scopes', '프로젝트.json', '학교 양식', '학사일정.json', '교시 시각.json', '페이지.json', '페이지', '맡은 일.json', '정해 둔 때.json', '학생 명단.json', '꺼 둔 것', '확인한 것'], ENGINE = ['memories', 'skills', 'school-agent/학교 스킬.json']
 const seats = works => [['works', works.root], ...DATA.map(name => [`data/${name}`, path.join(works.root, '..', name)]), ...ENGINE.map(name => [`engine/${name}`, works.hermes.home(...name.split('/'))])]
@@ -136,7 +136,7 @@ async function apply(works, {stage}) {
       fs.writeFileSync(file, JSON.stringify({...work, session: null, past: [], recap: true, desk: {files: {}, sources: {}}}, null, 1))
       for (const name of [SOURCES, RESULTS, VERSIONS]) fs.mkdirSync(path.join(folder, name), {recursive: true}) // 빈 폴더는 파일에 담기지 않는다
     }
-    // 정해 둔 때는 꺼진 채로 들어온다. 새 PC에서 교사가 보고 켜야 혼자 돌기 시작한다. 놓친 일을 묻던 것도 가져오지 않는다.
+    // 예약한 일은 꺼진 채로 들어온다. 새 PC에서 교사가 보고 켜야 혼자 돌기 시작한다. 놓친 일을 묻던 것도 가져오지 않는다.
     const timed = path.join(stage, 'data', '정해 둔 때.json'), main = path.join(stage, 'works', 'main', 'work.json')
     // 가져온 것에 없어도 이 PC에 정해 둔 것이 있었으면 빈 목록을 둔다. 다시 켤 때 엔진에 걸려 있던 작업을 치운다.
     if (fs.existsSync(timed)) fs.writeFileSync(timed, JSON.stringify(JSON.parse(fs.readFileSync(timed, 'utf8')).map(s => ({...s, on: false})), null, 1))

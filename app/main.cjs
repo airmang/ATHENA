@@ -256,7 +256,7 @@ const commands = {
   timed: () => works.shownTimed(),
   keepTimed: ask => works.keepTimed(ask),
   toggleTimed: ask => works.toggleTimed(ask),
-  dropTimed: ({id, text}) => sure('정해 둔 이 일을 지울까요?', `${text}\n\n앞으로 이 일을 하지 않습니다. 이미 한 일과 만든 문서는 그대로 남습니다.`) && (works.dropTimed(id), true),
+  dropTimed: ({id, text}) => sure('이 예약을 지울까요?', `${text}\n\n앞으로 이 일을 하지 않습니다. 이미 한 일과 만든 문서는 그대로 남습니다.`) && (works.dropTimed(id), true),
   late: ({go, ids}) => works.late({go: Boolean(go), ids: [].concat(ids || []).map(String)}),
   duties: () => ({list: works.school.duties(), year: works.school.keptCalendar()}),
   keepDuty: duty => works.school.keepDuty(duty),
@@ -561,12 +561,12 @@ else {
     works.on('sent', () => { if (win) works.prepare() }) // 이 일이 미리 열어 둔 대화를 썼으면, 끝나기 전에 또 맡길 수 있게 하나 더 연다
     works.on('idle', () => {
       if (win) works.prepare(); else if (!leaving) rest()
-      works.awake() // 정해 둔 때가 있으면 엔진이 켜져 있어야 때를 잰다
+      works.awake() // 예약한 일이 있으면 엔진이 켜져 있어야 때를 잰다
     })
     // 창을 보고 있지 않으면 끝난 일을 알린다. 누르면 그 일을 연다. 메인 대화가 시킨 일이 아직 돌고 있으면 그 일이 끝날 때 알린다.
     works.on('end', work => {
       if (leaving || !desk.prefs.notify || win?.isFocused() || !['done', 'failed'].includes(work.state) || work.id === 'main' && works.running.size || work.state === 'done' && (!work.protect || work.queued?.[0]?.checked) && work.queued?.length && !work.paused) return // 멈춰 둔 줄은 곧 이어지지 않으므로 알린다
-      const note = new Notification({title: work.state === 'failed' ? '끝내지 못했습니다' : '끝났습니다', body: work.timed ? '정해 둔 시간에 맡긴 일입니다.' : work.title}) // 교사가 자리에 없을 때 뜨는 알림에는 일 제목(이름이 들 수 있다)을 적지 않는다
+      const note = new Notification({title: work.state === 'failed' ? '끝내지 못했습니다' : '끝났습니다', body: work.timed ? '예약한 일입니다.' : work.title}) // 교사가 자리에 없을 때 뜨는 알림에는 일 제목(이름이 들 수 있다)을 적지 않는다
       note.on('click', () => show(work.id)); note.show()
     })
     // 줄에 세운 말이 저절로 전해지지 못하고 남았다. 끝났다는 알림도 뜨지 않았으므로 여기서 알린다.
@@ -601,7 +601,7 @@ else {
     settle()
     desk.start({works, picked, open, login, tray})
     try { beta?.start({works, home: app.getPath('userData'), version: app.getVersion(), prefs: () => desk.prefs}) } catch (error) { console.error(error) }
-    works.clock() // 숨은 채 켜져도 정해 둔 때가 있으면 엔진을 켠다
+    works.clock() // 숨은 채 켜져도 예약한 일이 있으면 엔진을 켠다
     if (process.argv.includes('--hidden')) warm(); else take(process.argv).catch(console.error)
   })
   app.on('window-all-closed', () => {}) // 창을 닫아도 트레이에 남아 맡긴 일을 한다

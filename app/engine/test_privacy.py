@@ -6,13 +6,18 @@ import re
 import socket
 import sys
 import time
+import zipfile
 from contextlib import contextmanager
+from copy import deepcopy
+from html import unescape
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from hwpx import HwpxDocument
 from openpyxl import Workbook, load_workbook
+from openpyxl.worksheet.datavalidation import DataValidation
+from pptx import Presentation
 
 import privacy
 from edit import EditError, _nodes
@@ -691,6 +696,18 @@ def test_읽지_못한_글자와_표_곁의_번호도_가린다():
     assert "사물함" not in book._real
 
 
+def test_나이스_표의_학생개인번호를_가린다(tmp_path):
+    source, desk = tmp_path / "나이스.xlsx", tmp_path / "desk"
+    desk.mkdir()
+    book = Workbook()
+    for row in (["학년", "학생개인번호", "과목코드", "반/번호", "성명"], ["2", "1000000001", "9000000001", "1/3", "강하늘"], ["2", "1000000002", "9000000001", "1/12", "박서연"]):
+        book.active.append(row)
+    book.save(source)
+    privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(desk)}])
+    sent = " ".join(str(v) for row in load_workbook(desk / source.name).active.iter_rows(values_only=True) for v in row)
+    assert not [v for v in ("1000000001", "1000000002", "강하늘", "박서연") if v in sent] and "9000000001" in sent
+
+
 def test_나란한_두_이름을_따로_찾고_그대로_되돌린다():
     book, (text,) = masked("오늘 김민준 김 솔 두 명이 결석")
     assert "민준" not in text and "솔" not in text and book.unmask(text) == "오늘 김민준 김 솔 두 명이 결석"
@@ -1226,3 +1243,77 @@ def test_가린_글은_다시_가려도_그대로이고_되돌리면_원래_글�
     for text in ("김하늘이 선생님", "우리노아람이 냈는데", "이 선생님과 김하늘이 선생님"):
         made = book.place(text)
         assert book.mask(made) == made and "하늘" not in made and book.unmask(made) == text
+
+
+def _add(path, parts, rels={}):
+    """오피스가 저장한 것처럼 조각을 더한 파일."""
+    with zipfile.ZipFile(path) as file:
+        old = {name: file.read(name) for name in file.namelist()}
+    for name, link in rels.items():
+        old[name] = old[name].replace(b"</Relationships>", link.encode() + b"</Relationships>")
+    with zipfile.ZipFile(path, "w") as file:
+        for name, data in (old | {k: v.encode() for k, v in parts.items()}).items():
+            file.writestr(name, data)
+
+
+def _sent(tmp_path, path, names):
+    (tmp_path / "사본").mkdir()
+    made = []
+    privacy._send(str(tmp_path / "이름표.json"), True, {}, [{"path": str(path), "name": path.name, "folder": str(tmp_path / "사본")}], made, [], [], [])
+    back = tmp_path / f"되돌린 {path.name}"
+    privacy.receive(str(tmp_path / "이름표.json"), {}, [{"path": str(made[0]), "target": str(back)}])
+
+    def text(file):
+        with zipfile.ZipFile(file) as parts:
+            return "".join(unescape(parts.read(name).decode("utf-8", "ignore")) for name in parts.namelist())
+    copy, restored = text(made[0]), text(back)
+    assert [name for name in names if name in copy] == []
+    assert [name for name in names if name not in restored] == []
+    return copy
+
+
+def test_엑셀은_칸이_아닌_곳에만_적힌_이름도_찾아_가린다(tmp_path):
+    book = Workbook()
+    sheet = book.active
+    sheet["A1"] = "점수표"
+    sheet.oddHeader.left.text, sheet.oddHeader.left.font, sheet.oddHeader.left.size = "담임 최민재 010-0000-4444", "맑은 고딕,보통", 10
+    sheet.oddHeader.center.text = "010-0000-5555"  # 자리 표시 &C에 바로 붙는다
+    sheet.evenFooter.right.text = "담임 정하윤 선생님"
+    choose = DataValidation(type="list", formula1='"김서준,이도윤,박시우"', prompt="담당 한지민 선생님께 문의")
+    choose.add("C1")
+    sheet.add_data_validation(choose)
+    path = tmp_path / "점수.xlsx"
+    book.save(path)
+    main = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    _add(path, {
+        "xl/threadedComments/threadedComment1.xml": '<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"><threadedComment ref="A1"><text>학생 서지훈 결석 상담</text></threadedComment></ThreadedComments>',
+        "xl/externalLinks/externalLink1.xml": f'<externalLink {main}><externalBook><sheetDataSet><sheetData sheetId="0"><row r="1"><cell r="A1" t="str"><v>학생 윤서연</v></cell></row></sheetData></sheetDataSet></externalBook></externalLink>',
+        "xl/pivotCache/pivotCacheDefinition1.xml": f'<pivotCacheDefinition {main}><cacheFields><cacheField name="이름"><sharedItems><s v="강민서"/></sharedItems></cacheField></cacheFields></pivotCacheDefinition>'})
+    copy = _sent(tmp_path, path, ["최민재", "010-0000-4444", "010-0000-5555", "정하윤", "김서준", "이도윤", "박시우", "한지민", "서지훈", "윤서연", "강민서"])
+    assert '"맑은 고딕,보통"&10' in copy  # 머리글의 모양은 그대로
+
+
+def test_발표_자료는_쪽이_아닌_곳에만_적힌_이름도_찾아_가린다(tmp_path):
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    box = slide.shapes.add_textbox(0, 0, 9, 9)
+    box.text_frame.text = "수업 계획"
+    box._element.nvSpPr.cNvPr.set("descr", "학생 임도현 사진")
+    copied = deepcopy(box._element)
+    copied.nvSpPr.cNvPr.set("descr", "")
+    deck.slide_master.shapes._spTree.append(copied)
+    line = deck.slide_master.shapes[-1].text_frame.paragraphs[0]
+    line.runs[0].text = "담임 최"
+    line.add_run().text = "민재 선생님"  # 글 조각 둘에 걸친 이름
+    path = tmp_path / "발표.pptx"
+    deck.save(path)
+    main, link = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"', "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    _add(path, {
+        "ppt/commentAuthors.xml": f'<p:cmAuthorLst {main}><p:cmAuthor id="0" name="정하윤" initials="J" lastIdx="1"/></p:cmAuthorLst>',
+        "customXml/item1.xml": "<a>&nbsp;학생 윤서연</a>",  # 엄격하게는 틀린 조각이 있어도 멈추지 않는다
+        "ppt/comments/comment1.xml": f'<p:cmLst {main}><p:cm authorId="0"><p:text>학생 서지훈 결석 상담</p:text></p:cm></p:cmLst>'},
+        {"ppt/_rels/presentation.xml.rels": f'<Relationship Id="rId901" Type="{link}/commentAuthors" Target="commentAuthors.xml"/><Relationship Id="rId903" Type="{link}/customXml" Target="../customXml/item1.xml"/>',
+         "ppt/slides/_rels/slide1.xml.rels": f'<Relationship Id="rId902" Type="{link}/comments" Target="../comments/comment1.xml"/>'})
+    copy = _sent(tmp_path, path, ["임도현", "정하윤", "서지훈", "윤서연"])
+    assert "민재 선생님" not in copy
+

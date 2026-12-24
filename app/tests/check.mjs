@@ -361,6 +361,17 @@ try {
     await open('셋째'); await page.click('#attach'); await send('맡길 말'); await wait(50)
     assert.deepEqual(await rig(() => [rig.sifts[0].protect, rig.asks.length, rig.said[0].files]), [false, 0, ['가.txt', '나.zip']])
   })
+  await scene('자료를 새로 넣으면 앞서 뺀 파일의 알림을 이어 두지 않는다', {works: works(), picks: ['가.txt', '나.zip']}, async ({page, rig, wait, text}) => {
+    await page.click('#new'); await page.click('#attach'); await wait(50); await page.click('#attach'); await wait(50)
+    assert.equal((await text('#notice')).match(/압축 파일은/g).length, 1)
+    // 보호를 끄고 다시 넣으면 모두 들어가므로 넣지 않았다는 알림이 남아 있으면 안 된다.
+    await rig(() => document.getElementById('protect').click()); await page.click('#attach'); await wait(50)
+    assert.match(await text('#files'), /나\.zip/); assert.equal(await page.locator('#notice').isVisible(), false)
+  })
+  await scene('넣지 못하는 파일만 거듭 골라도 까닭은 한 번만 보인다', {works: works(), picks: ['나.zip']}, async ({page, open, wait, text}) => {
+    await open('첫째'); await page.click('#attach'); await wait(50); await page.click('#attach'); await wait(50)
+    assert.equal((await text('#notice')).match(/압축 파일은/g).length, 1)
+  })
   await scene('앱이 넘겨받은 말은 기다리는 수에서 바로 뺀다', {works: works(), picks: ['가.txt'], slow: true, bridge: true, held: []}, async ({page, open, rig, wait, send}) => {
     const count = () => rig(() => rig.counts.at(-1))
     await open('첫째'); await page.click('#attach'); await send('맡길 말'); assert.equal(await count(), 1)
