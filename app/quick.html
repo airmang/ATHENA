@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>아테나에게 맡기기</title>
+<style>
+@font-face { font-family: 'Pretendard'; font-weight: 400; font-display: swap; src: url(fonts/Pretendard-Regular.woff2) format('woff2'); }
+@font-face { font-family: 'Pretendard'; font-weight: 600; font-display: swap; src: url(fonts/Pretendard-SemiBold.woff2) format('woff2'); }
+@font-face { font-family: 'Hahmlet'; font-weight: 600; font-display: swap; src: url(fonts/Hahmlet-SemiBold.woff2) format('woff2'); }
+* { box-sizing: border-box; }
+:root { color-scheme: light; --bg: #fcfbf8; --surface: #ffffff; --ink: #181715; --soft: #5d5a55; --brand: #1c1b19; --beam: #b87b1a; --line: rgba(24,22,20,.14); --hover: rgba(24,22,20,.06); --shadow: 0 2px 8px rgba(24,22,20,.04); }
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; --bg: #1a1917; --surface: #23211e; --ink: #f0ede6; --soft: #a8a39a; --brand: #eae5da; --beam: #dfb04c; --line: rgba(255,250,240,.14); --hover: rgba(255,250,240,.08); --shadow: 0 4px 16px rgba(0,0,0,.35); }
+}
+body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; padding: 14px 18px 12px; border: 1px solid var(--line); border-top: 2px solid var(--beam); background: var(--bg); color: var(--ink); font: 14.5px/1.55 'Pretendard', 'Malgun Gothic', sans-serif; word-break: keep-all; overflow: hidden; }
+header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+header small { font-size: 12.5px; color: var(--soft); }
+label { font-family: 'Hahmlet', serif; font-size: 15px; font-weight: 600; color: var(--brand); }
+textarea { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; resize: none; box-shadow: var(--shadow); }
+textarea:focus-visible, button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; font-size: 12.5px; color: var(--soft); }
+p { margin: 0; } p.fail { color: var(--beam); font-weight: 600; }
+button { padding: 4px 8px; border: 0; border-radius: 7px; background: none; color: var(--brand); font: inherit; font-weight: 500; cursor: pointer; white-space: nowrap; }
+button:hover { background: var(--hover); }
+</style>
+</head>
+<body>
+<header><label for="say">아테나에게 맡기기</label><small id="guard">개인정보 보호 켜짐 · 이름, 연락처, 학번을 가려 보냅니다</small></header>
+<textarea id="say" aria-describedby="guard" autofocus placeholder="맡길 일을 말해 주세요"></textarea>
+<footer><p id="note" role="status">Enter 메인 대화로 · Shift+Enter 줄 바꿈 · Esc 닫기</p><button id="open" type="button">자료를 넣으려면 아테나 열기</button></footer>
+<script type="module" src="quick.mjs"></script>
+</body>
+</html>

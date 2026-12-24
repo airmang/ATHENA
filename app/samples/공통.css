@@ -1,0 +1,22 @@
+/* 업무 견본이 함께 쓰는 모양. 띄울 때 견본에 넣는다(school.cjs sample). */
+  :root { --ink: #1b1b1b; --soft: #5c5c5c; --line: #d9d9d4; --green: #1c1b19; --tint: #f2ede2; --paper: #fff; --on: #fff; --mark: #fbe7a8; color-scheme: light dark; font: 15px/1.55 system-ui, "Malgun Gothic", sans-serif; color: var(--ink); }
+  /* 앱의 다크모드(style.css)와 같은 색. 앱이 정한 밝기가 그대로 온다. */
+  @media (prefers-color-scheme: dark) { :root { --ink: #f0ede6; --soft: #b2aca2; --line: #3a3834; --green: #eae5da; --tint: #37301f; --paper: #1a1917; --on: #181715; --mark: #5c4a17; } }
+  body { margin: 0; padding: 20px 24px; background: var(--paper); }
+  main { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 32px; max-width: 1100px; }
+  h1 { margin: 0 0 4px; font-size: 20px; } h2 { margin: 0 0 8px; font-size: 15px; color: var(--soft); font-weight: 600; }
+  p.help { margin: 0 0 20px; color: var(--soft); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--paper); cursor: pointer; } button:hover { border-color: var(--ink); } button:active { background: var(--tint); }
+  button.main { border-color: var(--green); background: var(--green); color: var(--on); }
+  input, select, textarea { box-sizing: border-box; width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 0; background: var(--paper); }
+  textarea { min-height: 96px; resize: vertical; }
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+  ul.names { list-style: none; margin: 0 0 12px; padding: 0; } ul.names li { display: flex; } ul.names button.pick { flex: 1; border: 0; padding: 5px 0; text-align: left; background: none; } ul.names button.pick[aria-current=true] { color: var(--green); font-weight: 600; } ul.names small { color: var(--soft); padding: 6px 0; }
+  form.add { display: flex; gap: 6px; margin-bottom: 8px; } form.add button { white-space: nowrap; }
+  form.record { display: grid; grid-template-columns: 140px 1fr 1fr; gap: 8px 12px; padding-bottom: 20px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+  form.record label { display: block; font-size: 13px; color: var(--soft); } form.record .wide { grid-column: 1 / -1; } form.record .row { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 8px; } .bar input[type=search] { max-width: 260px; } .bar select { width: auto; } .bar label { white-space: nowrap; color: var(--soft); } .bar input[type=checkbox] { width: auto; }
+  article { padding: 12px 0; border-bottom: 1px solid var(--line); } article header { display: flex; gap: 12px; align-items: baseline; } article header b { font-weight: 600; } article header span { color: var(--soft); font-size: 13px; } article header .end { margin-left: auto; display: flex; gap: 6px; }
+  article p { margin: 6px 0 0; white-space: pre-wrap; } article p.next { color: var(--soft); } article.done p.next { text-decoration: line-through; }
+  .empty, .told { color: var(--soft); }

@@ -1,0 +1,4 @@
+{
+  "browser": {"browserName": "chromium", "launchOptions": {"channel": "msedge", "headless": false, "args": ["--test-type", "--host-resolver-rules=MAP neis.* ~NOTFOUND, MAP *.neis.* ~NOTFOUND, MAP *eduptl* ~NOTFOUND, MAP *klef* ~NOTFOUND, MAP *edufine* ~NOTFOUND, MAP *evpn* ~NOTFOUND"]}},
+  "imageResponses": "omit"
+}

@@ -1,0 +1,9 @@
+{
+  // 아테나 문서 사이트. 찍어 낸 파일만 올리고 코드는 돌지 않는다. 올리는 법은 README.md
+  "name": "athena-docs",
+  "compatibility_date": "2026-12-01",
+  // 요청 기록에는 접속 주소(IP)가 남을 수 있어 끈다.
+  "observability": {"enabled": false},
+  "preview_urls": false,
+  "assets": {"directory": "./.vitepress/dist", "not_found_handling": "404-page"}
+}

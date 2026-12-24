@@ -1,0 +1,9 @@
+{
+  "name": "school-agent-browser",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PC에 있는 엣지를 AI가 다루게 하는 Playwright MCP. 브라우저는 싣지 않는다",
+  "dependencies": {
+    "@playwright/mcp": "0.0.88"
+  }
+}

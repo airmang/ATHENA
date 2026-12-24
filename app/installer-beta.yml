@@ -1,0 +1,5 @@
+# 베타 선생님께 드릴 설치 파일(exe). 사용 기록을 세는 app/beta.cjs와 아테나의 기본 그림(app/beta)을 넣는 것만 installer.yml과 다르다.
+extends: app/installer.yml
+files: [app/beta.cjs, 'app/beta/**'] # 앞의 목록에 더해진다
+directories: {output: dist/installer-beta}
+nsis: {artifactName: 'athena-beta-setup-${version}.${ext}'}

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>상담 기록</title>
+<!-- 아테나 업무 견본: 담임 상담 기록. 적은 것은 이 페이지의 브라우저 저장소에만 두고, 아테나가 이 PC의 페이지 폴더에 옮겨 둔다. 인터넷과 AI로 나가지 않는다. -->
+<style>
+/*공통 모양*/
+</style>
+<script type="application/json" id="athena-tool">{}</script>
+</head>
+<body>
+<main>
+  <section>
+    <h1>상담 기록</h1>
+    <p class="help">학생과 학부모 상담을 적어 둡니다. 이 PC에만 남습니다.</p>
+    <h2>우리 반</h2>
+    <ul class="names" id="students"></ul>
+    <form class="add" id="addStudent"><input id="newName" aria-label="학생 이름" placeholder="학생 이름" maxlength="20"><button>넣기</button></form>
+    <button type="button" id="roster">학생 명단에서 가져오기</button>
+    <div id="told"></div>
+  </section>
+  <section>
+    <form class="record" id="record">
+      <div><label for="day">날짜</label><input id="day" type="date" required></div>
+      <div><label for="who">학생</label><select id="who" required></select></div>
+      <div><label for="kind">상담</label><select id="kind"><option>학생 면담</option><option>학부모 면담</option><option>학부모 전화</option><option>진로·진학</option><option>그 밖의 것</option></select></div>
+      <div class="wide"><label for="text">내용</label><textarea id="text" required></textarea></div>
+      <div class="wide"><label for="next">이어서 할 일</label><input id="next" placeholder="예: 다음 주 화요일 다시 면담"></div>
+      <div class="row"><button class="main" id="save">적기</button><button type="button" id="cancel" hidden>고치기 그만두기</button></div>
+    </form>
+    <div class="bar"><input id="find" type="search" aria-label="기록에서 찾기" placeholder="기록에서 찾기"><label><input id="open" type="checkbox"> 이어서 할 일이 남은 것만</label></div>
+    <div id="list"></div>
+  </section>
+</main>
+<script>
+(() => {
+  /*공통*/
+  const KEY = 'counsel', load = () => read(KEY, {students: [], records: []})
+  let data = load(), shown = '', editing = null, touched = false // touched: 입력란의 학생을 직접 골랐다. 그 뒤로는 왼쪽을 누르거나 찾아도 바꾸지 않는다
+  const keep = () => localStorage.setItem(KEY, JSON.stringify(data))
+  function draw() {
+    const count = name => data.records.filter(r => r.who === name).length
+    $('students').replaceChildren(...[{name: '', label: '모두'}, ...data.students.map(name => ({name, label: name}))].map(({name, label}) => {
+      const li = el('li'), pick = el('button', label, {type: 'button', className: 'pick', onclick: () => { shown = name; draw() }})
+      pick.setAttribute('aria-current', shown === name); li.append(pick)
+      if (name) li.append(el('small', `${count(name)}건`))
+      return li
+    }))
+    const who = $('who'), was = who.value
+    who.replaceChildren(...data.students.map(name => el('option', name, {value: name})))
+    who.value = data.students.includes(was) && (editing || touched || !shown) ? was : shown || data.students[0] || ''
+    const words = $('find').value.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const list = data.records.filter(r => (!shown || r.who === shown) && (!$('open').checked || r.next && !r.done) && words.every(w => [r.who, r.kind, r.text, r.next].join('\n').toLowerCase().includes(w)))
+      .sort((a, b) => b.day.localeCompare(a.day) || b.at - a.at)
+    $('list').replaceChildren(...(list.length ? list.map(r => {
+      const box = el('article', '', {className: r.done ? 'done' : ''}), head = el('header'), end = el('span', '', {className: 'end'})
+      head.append(el('b', r.who), el('span', `${r.day} · ${r.kind}`), end)
+      if (r.next) end.append(el('button', r.done ? '다시 남기기' : '이어서 할 일 끝냄', {type: 'button', onclick: () => { r.done = !r.done; keep(); draw() }}))
+      end.append(el('button', '고치기', {type: 'button', onclick: () => edit(r)}), drop('지우기', () => { data.records = data.records.filter(x => x !== r); keep(); if (editing === r) reset(); else draw() }))
+      box.append(head, el('p', r.text), ...(r.next ? [el('p', `이어서: ${r.next}`, {className: 'next'})] : []))
+      return box
+    }) : [el('p', data.students.length ? '아직 적은 기록이 없습니다.' : '왼쪽에 우리 반 학생을 넣고 시작하세요.', {className: 'empty'})]))
+  }
+  function edit(r) {
+    editing = r; $('day').value = r.day; $('kind').value = r.kind; $('text').value = r.text; $('next').value = r.next || ''
+    $('save').textContent = '고친 것 적기'; $('cancel').hidden = false; draw(); $('who').value = r.who; $('text').focus()
+  }
+  function reset() { editing = null; touched = false; $('record').reset(); $('day').value = today(); $('save').textContent = '적기'; $('cancel').hidden = true; draw() }
+  $('addStudent').onsubmit = event => {
+    event.preventDefault()
+    const name = $('newName').value.trim()
+    if (data.students.includes(name)) { $('newName').setCustomValidity('같은 이름이 있습니다. 동명이인이면 "김민준 2"처럼 구별해 넣어 주세요.'); $('newName').reportValidity(); $('newName').oninput = () => $('newName').setCustomValidity(''); return }
+    if (name) { data.students.push(name); keep() }
+    $('newName').value = ''; draw(); $('newName').focus()
+  }
+  // 이 견본은 학생을 이름으로 적는다. 명단에 같은 이름이 둘이면 번호를 붙여 가른다.
+  $('roster').onclick = () => fromRoster($('told'), people => {
+    const names = people.map(p => people.filter(q => q.name === p.name).length > 1 ? `${p.name} ${p.number || p.no || ''}`.trim() : p.name), fresh = [...new Set(names)].filter(name => !data.students.includes(name))
+    data.students.push(...fresh); keep(); draw(); return fresh.length
+  })
+  $('record').onsubmit = event => {
+    event.preventDefault()
+    const value = {day: $('day').value, who: $('who').value, kind: $('kind').value, text: $('text').value.trim(), next: $('next').value.trim()}
+    if (!value.who || !value.text) return
+    if (editing) Object.assign(editing, value); else data.records.push({...value, done: false, at: Date.now()})
+    keep(); reset()
+  }
+  $('cancel').onclick = reset
+  $('who').onchange = () => { touched = true }
+  $('find').oninput = $('open').onchange = draw
+  addEventListener('storage', () => { data = load(); draw() })
+  reset()
+})()
+</script>
+</body>
+</html>

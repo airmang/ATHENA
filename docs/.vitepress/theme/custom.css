@@ -1,0 +1,63 @@
+/* 앱의 처음 테마(먹과 금)와 같은 글씨체와 색을 쓴다(app/style.css). 소개 페이지와도 같은 느낌이다. */
+@font-face { font-family: Pretendard; font-weight: 400; font-display: swap; src: url(../../../app/fonts/Pretendard-Regular.woff2) format('woff2'); }
+@font-face { font-family: Pretendard; font-weight: 600; font-display: swap; src: url(../../../app/fonts/Pretendard-SemiBold.woff2) format('woff2'); }
+@font-face { font-family: Hahmlet; font-weight: 600; font-display: swap; src: url(../../../app/fonts/Hahmlet-SemiBold.woff2) format('woff2'); }
+:root {
+  --vp-font-family-base: Pretendard, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+  --title: Hahmlet, 'Nanum Myeongjo', serif;
+  --vp-c-bg: #fcfbf8;
+  --vp-c-bg-alt: #f5f2eb;
+  --vp-c-bg-soft: #f5f2eb;
+  --vp-c-brand-1: #1c1b19;
+  --vp-c-brand-2: #000000;
+  --vp-c-brand-3: #1c1b19;
+  --vp-c-brand-soft: #f2ede2;
+}
+.dark {
+  --vp-c-bg: #181715;
+  --vp-c-bg-alt: #131210;
+  --vp-c-bg-soft: #22201d;
+  --vp-c-brand-1: #dfb04c;
+  --vp-c-brand-2: #eac574;
+  --vp-c-brand-3: #dfb04c;
+  --vp-c-brand-soft: rgba(223, 176, 76, 0.16);
+  --vp-button-brand-text: #181715;
+  --vp-button-brand-hover-text: #181715;
+}
+body { word-break: keep-all; overflow-wrap: anywhere; }
+.vp-doc h1, .vp-doc h2 { font-family: var(--title); font-weight: 600; }
+.vp-doc a { text-decoration: underline; text-underline-offset: 3px; }
+.vp-doc a.header-anchor { text-decoration: none; }
+
+/* 첫 화면의 머리: 밝은 화면에서도 먹색 바탕에 아이콘을 크게 둔다. */
+.VPHome .VPHero {
+  --vp-c-text-1: #f0ede6;
+  --vp-c-text-2: #cfc9be;
+  --vp-home-hero-name-color: #dfb04c;
+  --vp-button-brand-bg: #dfb04c;
+  --vp-button-brand-hover-bg: #eac574;
+  --vp-button-brand-active-bg: #dfb04c;
+  --vp-button-brand-text: #181715;
+  --vp-button-brand-hover-text: #181715;
+  --vp-button-brand-active-text: #181715;
+  --vp-button-alt-bg: #33302b;
+  --vp-button-alt-text: #f0ede6;
+  --vp-button-alt-hover-bg: #45413a;
+  --vp-button-alt-hover-text: #f0ede6;
+  background: #1c1b19;
+  margin-bottom: 48px;
+}
+.VPHome .VPHero .name, .VPHome .VPHero .text { font-family: var(--title); font-weight: 600; }
+.VPHome .VPHero .text { color: #f0ede6; }
+.VPHome .VPHero .VPButton { border-radius: 8px; }
+.VPHome .VPFeature { border-radius: 8px; }
+
+/* 맨 위에 있을 때는 메뉴 줄이 먹색 머리 위에 비치므로 글씨를 밝게 한다. */
+.VPNavBar.home.top:not(.screen-open) {
+  --vp-c-text-1: #f0ede6;
+  --vp-c-text-2: #cfc9be;
+  --vp-c-brand-1: #dfb04c;
+  --vp-c-bg-alt: #2b2924;
+  --vp-c-divider: #45413a;
+}
+.VPNavBar.home.top:not(.screen-open) .title { color: #f0ede6; }

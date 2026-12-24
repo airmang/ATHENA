@@ -1,0 +1,149 @@
+<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>아테나 구조 지도</title><style>
+:root { --bg: #f4f5f7; --panel: #fff; --ink: #1d222b; --soft: #5d6675; --line: #dde1e8; --accent: #0b4f45; --ok: #1c7a4c; --ok-bg: #e2f3ea; --now: #8a5300; --now-bg: #fdeecf; --later-bg: #e9ecf1; --body: 'Pretendard', 'Malgun Gothic', sans-serif; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #14171c; --panel: #1d2128; --ink: #e9ecf1; --soft: #a0a9b8; --line: #313743; --accent: #6cc3b2; --ok: #7fd6a7; --ok-bg: #1b3a2b; --now: #f3c677; --now-bg: #40310f; --later-bg: #2a303a; color-scheme: dark; } }
+:root[data-theme="dark"] { --bg: #14171c; --panel: #1d2128; --ink: #e9ecf1; --soft: #a0a9b8; --line: #313743; --accent: #6cc3b2; --ok: #7fd6a7; --ok-bg: #1b3a2b; --now: #f3c677; --now-bg: #40310f; --later-bg: #2a303a; color-scheme: dark; }
+:root { --wait: #0b4f45; --wait-bg: #e3ebfb; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --wait: #6cc3b2; --wait-bg: #1e2c4d; } }
+:root[data-theme="dark"] { --wait: #6cc3b2; --wait-bg: #1e2c4d; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--body); word-break: keep-all; overflow-wrap: anywhere; }
+h1 { margin: 0; font-size: 30px; line-height: 1.3; letter-spacing: -.02em; text-wrap: balance; } h2 { margin: 0 0 14px; font-size: 21px; letter-spacing: -.01em; } h3 { margin: 0; font-size: 15px; color: var(--soft); font-weight: 600; } p { margin: 0; }
+.soft { color: var(--soft); font-size: 14px; }
+#map { display: grid; gap: 12px; margin-inline: calc(50% - min(740px, 50vw - 20px)); } #map h2 { margin: 0; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .bar button, .bar input, .zoom button { font: inherit; font-size: 14px; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 5px 12px; } .bar button, .zoom button { cursor: pointer; } .bar button:hover, .zoom button:hover { border-color: var(--accent); } .bar button:disabled { opacity: .45; cursor: default; } .bar input { width: 230px; max-width: 100%; margin-left: auto; } .bar strong { font-size: 16px; }
+.frame { display: grid; grid-template-columns: minmax(0, 1fr) 330px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); height: 860px; }
+.view { position: relative; overflow: hidden; touch-action: none; cursor: grab; background: var(--bg); } .view.drag { cursor: grabbing; } .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; } .world svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; } .zoom button { min-width: 36px; padding: 5px 9px; }
+.n { position: absolute; text-align: left; font: inherit; color: inherit; line-height: 1.35; } button.n { cursor: pointer; }
+.pc { border: 2px solid var(--soft); border-radius: 14px; background: var(--panel); } .pc b { position: absolute; left: 22px; top: 10px; font-size: 19px; }
+.card { background: var(--panel); border: 1.5px solid var(--line); border-radius: 10px; padding: 8px 13px 11px; display: flex; flex-direction: column; box-shadow: 0 1px 2px rgba(0,0,0,.06); } .pc ~ .card { background: var(--bg); } .card.out { border-style: dashed; border-color: var(--soft); background: var(--bg); } .card:hover, .card.on { border-color: var(--accent); } .card strong { font-size: 20px; letter-spacing: -.02em; } .card small { font-size: 15.5px; letter-spacing: -.01em; color: var(--soft); }
+.meter { display: flex; gap: 3px; margin-top: auto; align-items: center; font-size: 15px; color: var(--soft); white-space: nowrap; } .meter i { flex: 1; height: 8px; border-radius: 2px; border: 1.5px solid var(--soft); } .meter i.ok { background: var(--ok); border-color: var(--ok); } .meter i.doing { border-color: var(--now); background: linear-gradient(90deg, var(--now) 50%, transparent 50%); } .meter i.wait { border-color: var(--wait); background: var(--wait); } .meter span { margin-left: 6px; }
+.edge { fill: none; stroke: var(--soft); opacity: .62; } .edge.plan { stroke-dasharray: 5 5; } .tag { position: absolute; font-size: 15px; letter-spacing: -.01em; line-height: 23px; text-align: center; white-space: nowrap; color: var(--soft); background: var(--panel); border-radius: 4px; } .dim .edge:not(.on), .dim .tag:not(.on) { opacity: .13; } .edge.on { stroke: var(--accent); opacity: 1; } .tag.on { color: var(--accent); font-weight: 600; }
+.file { background: var(--panel); border: 1.5px solid var(--line); border-radius: 10px; } .file > header { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; padding: 9px 14px 0; white-space: nowrap; overflow: hidden; } .file > header b { font-size: 15.5px; } .file > header span, .file > p { font-size: 12.5px; color: var(--soft); } .file > p { margin: 0; padding: 0 14px; height: 19px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fn { position: absolute; width: 178px; height: 28px; font: 12.5px/26px Consolas, 'Pretendard', monospace; text-align: left; padding: 0 9px; border: 1px solid transparent; border-radius: 6px; background: linear-gradient(90deg, var(--line) var(--long), transparent var(--long)) bottom left / 100% 3px no-repeat, var(--bg); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; } .fn:hover { border-color: var(--accent); } .fn.on { background: var(--accent); color: var(--panel); } .fn.near { border-color: var(--accent); color: var(--accent); font-weight: 700; } .picking .fn:not(.on, .near) { opacity: .38; }
+.port { border: 1.5px dashed var(--soft); border-radius: 23px; background: var(--bg); text-align: center; font-size: 14px; font-weight: 600; } button.port:hover, .port.near { border-color: var(--accent); color: var(--accent); } .wire { fill: none; stroke: var(--accent); stroke-width: 1.8; opacity: .85; }
+.info { border-left: 1px solid var(--line); padding: 18px 20px; overflow: auto; font-size: 14.5px; display: grid; gap: 10px; align-content: start; } .info h3 { font-size: 18px; color: var(--ink); overflow-wrap: anywhere; } .info h4 { margin: 8px 0 -4px; font-size: 13px; color: var(--soft); font-weight: 600; } .info ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; } .info li.f { grid-template-columns: 76px minmax(0, 1fr); gap: 8px; } .info li.f small { display: none; } .info li button { font: inherit; text-align: left; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; } .info li button b { color: var(--accent); font: 600 13.5px Consolas, 'Pretendard', monospace; } .info li button span { display: block; color: var(--soft); font-size: 13.5px; } .info code { font: 13px Consolas, monospace; color: var(--soft); } .info .go { justify-self: start; font: inherit; font-weight: 600; color: var(--panel); background: var(--accent); border: 0; border-radius: 7px; padding: 7px 14px; cursor: pointer; }
+@media (max-width: 900px) { .frame { grid-template-columns: minmax(0, 1fr); height: auto; } .view { height: 62vh; min-height: 400px; } .info { border-left: 0; border-top: 1px solid var(--line); overflow: visible; } .bar input { margin-left: 0; width: 100%; } }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.info li.f details { display: none; }
+body{font:15px/1.6 'Pretendard','Noto Sans KR',system-ui,sans-serif}#map{margin:0;padding:0;gap:0}.frame{height:calc(100vh - 52px);border-radius:0;border:0}h3{margin:0}
+</style></head><body>
+<section id="map">
+<div class="bar" style="padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)"><button type="button" id="up" disabled>← 전체</button><strong id="where">전체</strong><span class="soft">2026-12-23 코드에서 뽑음</span><input id="find" type="search" list="names" placeholder="함수나 파일 찾기" aria-label="함수나 파일 찾기"><datalist id="names"></datalist></div>
+<div class="frame"><div class="view"><div class="world"></div><div class="zoom"><button type="button" aria-label="작게">−</button><button type="button" aria-label="크게">+</button><button type="button">맞추기</button></div></div><div class="info" aria-live="polite"></div></div>
+</section>
+<script src="graph.js"></script>
+<script>
+{
+// 구조 지도. graph.js는 app/ 코드에서 뽑은 파일, 함수, 연결과 ELK로 계산한 자리다. 진척은 아래 기능 목록(data-part)을 센다.
+const G = window.GRAPH, $q = s => document.querySelector(s), view = $q('.view'), world = $q('.world'), info = $q('.info')
+const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
+const svg = (tag, set) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in set) e.setAttribute(k, set[k]); return e }
+const part = Object.fromEntries(G.parts.map(p => [p.k, p])), partOf = {}; G.parts.forEach(p => p.f.forEach(f => partOf[f] = p.k))
+const base = f => f.includes('school-guard') ? 'school-guard' : f.split('/').pop()
+G.fns.forEach((x, i) => Object.assign(x, {i, out: [], in: [], far: []}))
+for (const [a, b] of G.links) { G.fns[a].out.push(b); G.fns[b].in.push(a) }
+for (const [a, p, way] of G.far) G.fns[a].far.push([p, way])
+const about = {
+  main: '평소에는 여기서만 말합니다. 아테나가 일 목록에서 맞는 일을 찾아 그 대화에 시키고 결과를 받아 옵니다.',
+  screen: '맡기고, 보고, 짚는 창입니다. 설정, 트레이, 단축키, 작은 입력창도 여기 있습니다. 창은 인터넷에 직접 연결하지 않고, 파일은 선생님이 고른 것만 받습니다.',
+  work: '맡긴 일마다 폴더를 나누고, AI에게 시키고, 돌아온 문서를 새 판으로 쌓습니다. 거의 모든 부분이 여기로 이어져 가장 큽니다.',
+  view: '문서를 화면에 그리고, 짚은 자리만 바꾼 새 파일을 만듭니다. 문서끼리 같은 날짜, 인원, 금액을 견주고, 엑셀 계산은 공개 엔진 Formualizer로 합니다. 일이 끝나면 요일, 합계, 자료와 같은 값인지를 PC에서 다시 맞춰 봅니다.',
+  read: '학교 양식과 공통 자료, 맡은 일, 학생 명단을 넣어 두고 꺼냅니다. 컴시간알리미가 PC에 받아 둔 시간표와 나이스 공개 학사일정을 읽고, 글자가 든 PDF와 스캔본, 사진, 워드도 읽습니다.',
+  privacy: '보내기 전에 이름, 연락처, 학번을 [학생1] 같은 가명으로 바꾸고 돌아온 결과에 실명을 채웁니다. 앱(guard.cjs)과 가리개(guard.py)는 RPP라는 정해 둔 메시지로 주고받습니다. 넣어 둔 학생 명단의 이름도 바꿉니다. 자동으로 찾는 것이라 놓칠 수 있습니다.',
+  gate: '헤르메스와 말을 주고받습니다. 허락한 도구만 쓰게 하고, 기억과 스킬에 학생 정보가 저장되려 하면 막습니다.',
+  hermes: '공개 프로그램을 그대로 씁니다. 대화를 이어 가고, 업무와 취향을 기억하고, 큰일을 나눠 맡깁니다.',
+  make: 'AI가 부르는 문서 도구입니다. 창구(tools.cjs)가 AI가 부를 때 켜고 쉬면 끕니다. 그 일의 폴더 안에서만 움직입니다.',
+  local: '이미 가린 글을 학교 서버의 AI에게 보내 남은 이름을 한 번 더 찾습니다. 서버가 없는 학교는 이 부분 없이 씁니다.',
+  gpt: '선생님이 고른 AI 하나로 씁니다. ChatGPT 구독, Claude 구독, 그 밖에 헤르메스가 지원하는 AI(API 키, 로그인, 학교나 이 PC에서 도는 AI의 주소)를 연결할 수 있습니다. Claude 구독은 선생님 PC의 Claude Code를 거칩니다. 보호를 켜면 가명으로 바꾼 글이 나갑니다.', tools: '선생님이 말로 만든 작은 웹앱 도구를 앱 안에 두고 띄워 씁니다. 도구마다 인터넷과 PC의 파일이 막힌 창에서 돌고, 실제 자료는 앱이 쥔 채 그 도구에 이어 준 것만 건넵니다.', neis: '나이스 교육정보 개방포털의 공개 자료에서 학사일정을 받습니다. 인증키는 선생님 것을 넣습니다. 업무포털에는 들어가지 않습니다.', beta: '베타 판이 하루 한 번 보내는 사용 횟수를 받는 자리입니다. 이름이나 PC를 가르는 번호는 받지 않습니다. 정식 판에는 없습니다.', web: '공개 자료가 필요할 때 AI가 찾습니다. 무엇을 검색했는지 앱에서 볼 수 있습니다.'}
+const features = k => []
+const state = li => ['ok', 'wait', 'doing'].find(c => li.querySelector('.s').classList.contains(c)) || ''
+let here = null, box = {w: 1, h: 1}, T = {x: 0, y: 0, k: 1}, touched = false
+const apply = () => world.style.transform = `translate(${T.x}px,${T.y}px) scale(${T.k})`
+function fit() { const w = view.clientWidth, h = view.clientHeight, whole = Math.min((w - 24) / box.w, (h - 24) / box.h, 1.1), small = window.top !== window ? 0 : w < 600 ? .56 : .5
+  T.k = Math.max(whole, small); T.x = T.k * box.w < w ? (w - T.k * box.w) / 2 : whole < small && !here ? w / 2 - T.k * box.w * .66 : 12; T.y = T.k * box.h < h ? (h - T.k * box.h) / 2 : 12; touched = false; apply() }
+function zoom(by, x = view.clientWidth / 2, y = view.clientHeight / 2) { const k = Math.min(2.2, Math.max(.2, T.k * by)); T.x = x - (x - T.x) * k / T.k; T.y = y - (y - T.y) * k / T.k; T.k = k; touched = true; apply() }
+function center(x, y) { T.k = Math.max(T.k, .8); T.x = view.clientWidth / 2 - x * T.k; T.y = view.clientHeight / 2 - y * T.k; touched = true; apply() }
+const put = (e, [x, y, w, h]) => { Object.assign(e.style, {left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px'}); e.classList.add('n'); return e }
+function path(points) { // 꺾이는 곳을 둥글린다
+  let d = 'M' + points[0]
+  for (let i = 1; i < points.length - 1; i++) { const [a, b, c] = [points[i - 1], points[i], points[i + 1]], cut = (p, q) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, r = Math.min(9, l / 2); return [p[0] + (q[0] - p[0]) * r / l, p[1] + (q[1] - p[1]) * r / l] }; d += 'L' + cut(b, a) + 'Q' + b + ' ' + cut(b, c) }
+  return d + 'L' + points.at(-1) }
+function ground(size) { box = size; world.replaceChildren(); world.className = 'world'; const s = svg('svg', {width: size.w, height: size.h}), defs = svg('defs', {})
+  for (const [id, color] of [['tip', 'var(--soft)'], ['tipOn', 'var(--accent)']]) { const m = svg('marker', {id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 9, markerHeight: 9, markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse'}); m.append(svg('path', {d: 'M0 0L10 5L0 10z', style: 'fill:' + color})); defs.append(m) }
+  s.append(defs); return s }
+const line = (p, n, more = '') => svg('path', {class: 'edge ' + more, d: path(p), 'stroke-width': 1.4 + Math.min(3.2, Math.sqrt(n) * .55), 'marker-end': 'url(#tip)'})
+function light(test) { world.classList.toggle('dim', Boolean(test)); world.querySelectorAll('[data-e]').forEach(e => { const on = Boolean(test && test(...e.dataset.e.split('>'))); e.classList.toggle('on', on); if (e.tagName === 'path') e.setAttribute('marker-end', on ? 'url(#tipOn)' : 'url(#tip)') }) }
+function all() {
+  here = null; $q('#up').disabled = true; $q('#where').textContent = '전체'
+  const O = G.over, s = ground(O), pc = put(make('div', 'pc'), O.nodes.pc); pc.append(make('b', '', '선생님 PC 안')); world.append(pc, s)
+  for (const e of G.edges) { const id = e.a + '>' + e.b, at = O.edges[id], p = line(at.p, e.n, e.plan ? 'plan' : ''); p.dataset.e = id; s.append(p)
+    if (at.l) { const t = put(make('span', 'tag', e.l + (e.n ? ' ' + e.n : '')), at.l); t.style.width = 'auto'; t.style.padding = '0 4px'; t.style.transform = 'translateX(-2px)'; t.dataset.e = id; world.append(t) } }
+  let chosen = null
+  for (const p of G.parts) { const b = put(make('button', 'card' + (p.out ? ' out' : '')), O.nodes[p.k]), own = G.fns.filter(x => partOf[x.f] === p.k); b.type = 'button'; b.dataset.k = p.k
+    b.append(make('strong', '', p.n), make('small', '', p.d)); if (own.length) b.append(make('small', '', `파일 ${p.f.length} · 함수 ${own.length} · ${p.f.reduce((n, f) => n + G.meta[f].l, 0).toLocaleString()}줄`)); else if (p.open) b.append(make('small', '', p.open))
+    const list = features(p.k).map(state).sort((x, y) => ['ok', 'wait', 'doing', ''].indexOf(x) - ['ok', 'wait', 'doing', ''].indexOf(y))
+    if (list.length) { const m = make('span', 'meter'); list.forEach(c => m.append(make('i', c))); m.append(make('span', '', list.filter(c => c === 'ok').length + '/' + list.length)); b.append(m); b.setAttribute('aria-label', `${p.n}, 기능 ${list.length}개 중 ${list.filter(c => c === 'ok').length}개 확인함`) }
+    b.onclick = () => { if (chosen === p.k && p.f.length) return enter(p.k); chosen = p.k; world.querySelectorAll('.card').forEach(c => c.classList.toggle('on', c === b)); light((x, y) => x === p.k || y === p.k); tell(p.k) }
+    world.append(b) }
+  fit(); overviewInfo()
+}
+const featureList = k => { const ul = make('ul'); ul.append(...features(k).map(li => li.cloneNode(true))); return ul }
+function overviewInfo() { const c = {ok: 0, wait: 0, doing: 0, '': 0}; document.querySelectorAll('.group li[data-part]').forEach(li => c[state(li)]++)
+  const ul = make('ul'); for (const [k, n] of [['코드', `파일 ${Object.keys(G.meta).length}개, 함수 ${G.fns.length}개, ${Object.values(G.meta).reduce((n, m) => n + m.l, 0).toLocaleString()}줄`], ['연결', `함수끼리 ${G.links.length}곳`]]) { const li = make('li'); li.append(make('b', '', k + ' '), k === '기능' ? n : n); ul.append(li) }
+  const big = [...G.fns].filter(x => x.n !== '단추와 시작' && x.b > x.a).sort((a, b) => b.in.length - a.in.length).slice(0, 5)
+  info.replaceChildren(make('h3', '', '한눈에'), ul, make('h4', '', '가장 많은 곳에서 쓰는 함수'), fnList(big.map(x => x.i), x => `${x.in.length}곳에서 부름`)) }
+function tell(k) { const p = part[k], kids = [make('h3', '', p.n), make('p', '', about[k])]
+  if (p.f.length) { const go = make('button', 'go', '안쪽 보기'); go.type = 'button'; go.onclick = () => enter(k); kids.push(go) }
+  if (features(k).length) kids.push(make('h4', '', '기능'), featureList(k))
+  if (p.f.length) { const ul = make('ul'); p.f.forEach(f => { const li = make('li'); li.append(make('code', '', base(f)), ` ${G.meta[f].l}줄`); if (G.meta[f].x.length) li.append(make('div', 'soft', '공개 도구: ' + G.meta[f].x.join(', '))); ul.append(li) }); kids.push(make('h4', '', '파일'), ul) }
+  info.replaceChildren(...kids); info.scrollTop = 0 }
+const fnList = (ids, note) => { const ul = make('ul'); ids.forEach(i => { const x = G.fns[i], li = make('li'), b = make('button'); b.type = 'button'; b.append(make('b', '', x.n), ' ', make('code', '', base(x.f)), make('span', '', note ? note(x) : x.d)); b.onclick = () => go(i); li.append(b); ul.append(li) }); return ul }
+let spots = {}, wires
+function enter(k) {
+  here = k; $q('#up').disabled = false; $q('#where').textContent = part[k].n
+  const D = G.inside[k], s = ground(D); world.append(s); spots = {}; wires = svg('g', {})
+  for (const id in D.edges) { const p = line(D.edges[id].p, D.n[id]); p.dataset.e = id; s.append(p) }
+  for (const id in D.nodes) {
+    if (id[0] === '@') { const p = part[id.slice(1)], b = put(make('button', 'port', p.n), D.nodes[id]); b.type = 'button'; b.dataset.port = p.k; b.onclick = () => p.f.length ? enter(p.k) : tell(p.k); world.append(b); continue }
+    const f = put(make('div', 'file'), D.nodes[id]), own = G.fns.filter(x => x.f === id), head = make('header'), top = Math.max(...own.map(x => x.n === '단추와 시작' ? 0 : x.b - x.a)); head.append(make('b', '', base(id)), make('span', '', own.length ? `함수 ${own.length} · ${G.meta[id].l}줄` : `${G.meta[id].l}줄`)); f.append(head, make('p', '', G.meta[id].x.length ? '공개 도구: ' + G.meta[id].x.join(', ') : ''))
+    own.forEach((x, n) => { const b = make('button', 'fn', x.n), cx = 12 + n % D.cols[id] * 186, cy = 62 + Math.floor(n / D.cols[id]) * 34; b.type = 'button'; b.title = x.d; b.dataset.i = x.i; b.style.cssText = `left:${cx}px;top:${cy}px;--long:${Math.round(Math.min(1, (x.b - x.a + 1) / (top || 1)) * 100)}%`; b.onclick = () => pick(x.i); spots[x.i] = [D.nodes[id][0] + cx, D.nodes[id][1] + cy]; f.append(b) })
+    world.append(f) }
+  const over = svg('svg', {width: D.w, height: D.h}); over.append(wires); world.append(over)
+  fit(); tell(k); info.querySelector('.go')?.remove()
+  info.insertBefore(make('p', 'soft', '함수를 누르면 어디서 부르고 무엇을 부르는지 선으로 보입니다. 이름 아래 막대는 코드 길이입니다.'), info.children[2] || null)
+}
+function pick(i) {
+  const x = G.fns[i], D = G.inside[here], near = new Set([...x.out, ...x.in]); world.classList.add('picking'); wires.replaceChildren(); light(() => false)
+  const ports = new Set([...near].filter(j => partOf[G.fns[j].f] !== here).map(j => partOf[G.fns[j].f]).concat(x.far.map(([p]) => p)))
+  world.querySelectorAll('.fn').forEach(b => { b.classList.toggle('on', +b.dataset.i === i); b.classList.toggle('near', near.has(+b.dataset.i)) }); world.querySelectorAll('.port').forEach(b => b.classList.toggle('near', ports.has(b.dataset.port)))
+  const [x0, y0] = spots[i], seen = new Set()
+  const wire = (to, back) => { const [x1, y1, w] = to, down = y1 >= y0, same = Math.abs(y1 - y0) < 8, a = same ? [x0 + (x1 > x0 ? 178 : 0), y0 + 14] : [x0 + 89, y0 + (down ? 28 : 0)], b = same ? [x1 + (x1 > x0 ? 0 : w), y1 + 14] : [x1 + w / 2, y1 + (down ? 0 : to[3])], m = same ? 0 : Math.max(18, Math.abs(b[1] - a[1]) * .45) * (down ? 1 : -1)
+    wires.append(svg('path', {class: 'wire', d: `M${a}C${a[0]},${a[1] + m} ${b[0]},${b[1] - m} ${b}`, [back ? 'marker-start' : 'marker-end']: 'url(#tipOn)'})) }
+  const link = (j, back) => { const there = partOf[G.fns[j].f]; if (there === here) wire([...spots[j], 178, 28], back); else if (!seen.has(there + back)) { seen.add(there + back); wire(D.nodes['@' + there], back) } }
+  x.out.forEach(j => link(j, false)); x.in.forEach(j => link(j, true)); x.far.forEach(([p, way]) => wire(D.nodes['@' + p], way < 0))
+  const kids = [make('h3', '', x.n), make('code', '', x.n === '단추와 시작' ? base(x.f) : `${base(x.f)} ${x.a}~${x.b}줄`)]; if (x.d) kids.push(make('p', '', x.d))
+  if (x.out.length) kids.push(make('h4', '', `이 함수가 부르는 것 ${x.out.length}`), fnList(x.out)); if (x.in.length) kids.push(make('h4', '', `이 함수를 부르는 곳 ${x.in.length}`), fnList(x.in))
+  if (x.far.length) kids.push(make('h4', '', '다른 프로그램과의 연결'), make('p', '', [...new Set(x.far.map(([p, way]) => part[p].n + (way > 0 ? '로 보냄' : '가 부름')))].join(', ')))
+  info.replaceChildren(...kids); info.scrollTop = 0 }
+function go(i) { const k = partOf[G.fns[i].f]; if (here !== k) enter(k); pick(i); center(spots[i][0] + 89, spots[i][1] + 14) }
+$q('#up').onclick = all
+const byName = new Map(); G.fns.forEach(x => byName.set(`${x.n} (${base(x.f)})`, x.i)); $q('#names').append(...[...byName.keys()].map(v => { const o = make('option'); o.value = v; return o }))
+const search = () => { const v = $q('#find').value.trim(), low = v.toLowerCase(); if (!v) return; const i = byName.get(v) ?? G.fns.findIndex(x => x.n.toLowerCase().includes(low)); const f = Object.keys(G.meta).find(f => base(f).toLowerCase() === low); if (f) enter(partOf[f]); else if (i >= 0) go(i) }
+$q('#find').onchange = search; $q('#find').oninput = () => { if (byName.has($q('#find').value)) search() }
+const [less, more, whole] = document.querySelectorAll('.zoom button'); less.onclick = () => zoom(1 / 1.3); more.onclick = () => zoom(1.3); whole.onclick = fit
+// 휠은 ctrl과 함께일 때만 크기를 바꿔 페이지를 내리는 데 방해되지 않게 한다.
+view.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); const r = view.getBoundingClientRect(); zoom(Math.exp(-e.deltaY * .0022), e.clientX - r.left, e.clientY - r.top) }, {passive: false})
+const down = new Map(); let moved = 0
+view.addEventListener('pointerdown', e => { if (e.target.closest('.zoom')) return; down.set(e.pointerId, [e.clientX, e.clientY]); moved = 0 })
+addEventListener('pointermove', e => { const was = down.get(e.pointerId); if (!was) return; const now = [e.clientX, e.clientY], r = view.getBoundingClientRect()
+  if (down.size === 2) { const other = [...down].find(([id]) => id !== e.pointerId)[1], far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]); zoom(far(now, other) / (far(was, other) || 1), (now[0] + other[0]) / 2 - r.left, (now[1] + other[1]) / 2 - r.top); moved = 99 }
+  else { moved += Math.hypot(now[0] - was[0], now[1] - was[1]); if (moved > 5) { view.classList.add('drag'); T.x += now[0] - was[0]; T.y += now[1] - was[1]; touched = true; apply() } }
+  down.set(e.pointerId, now) })
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { down.delete(e.pointerId); view.classList.remove('drag') })
+view.addEventListener('click', e => { if (moved > 5) { e.stopPropagation(); e.preventDefault(); moved = 0 } }, true)
+new ResizeObserver(() => { if (!touched) fit() }).observe(view)
+all()
+}
+</script>
+</body></html>

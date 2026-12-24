@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>관찰 기록</title>
+<!-- 아테나 업무 견본: 수업에서 본 것을 학생별로 적어 두었다가 세특의 근거로 쓴다. 적은 것은 이 페이지의 브라우저 저장소에만 두고, 아테나가 이 PC의 페이지 폴더에 옮겨 둔다. -->
+<style>
+/*공통 모양*/
+  form.record { grid-template-columns: 140px 1fr 1fr; }
+</style>
+<script type="application/json" id="athena-tool">{}</script>
+</head>
+<body>
+<main>
+  <section>
+    <h1>관찰 기록</h1>
+    <p class="help">수업에서 본 것을 그때그때 적어 두었다가 세특의 근거로 씁니다.</p>
+    <div class="bar"><select id="group" aria-label="반"></select><label><input id="none" type="checkbox"> 기록 없는 학생만</label></div>
+    <ul class="names" id="students"></ul>
+    <form class="add" id="addStudent"><input id="newName" aria-label="학생 이름" placeholder="학생 이름" maxlength="20"><button>넣기</button></form>
+    <button type="button" id="roster">학생 명단에서 가져오기</button>
+    <div id="told"></div>
+  </section>
+  <section>
+    <form class="record" id="record">
+      <div><label for="day">날짜</label><input id="day" type="date" required></div>
+      <div><label for="who">학생</label><select id="who" required></select></div>
+      <div><label for="subject">과목</label><input id="subject" list="subjects" maxlength="20" required><datalist id="subjects"></datalist></div>
+      <div class="wide"><label for="text">본 것</label><textarea id="text" required placeholder="예: 모둠 실험에서 측정값이 튀는 까닭을 먼저 묻고 다시 재자고 함"></textarea></div>
+      <div class="row"><button class="main" id="save">적기</button><button type="button" id="cancel" hidden>고치기 그만두기</button></div>
+    </form>
+    <div class="bar"><input id="find" type="search" aria-label="기록에서 찾기" placeholder="기록에서 찾기"><select id="only" aria-label="볼 과목"></select><button type="button" id="hand"></button></div>
+    <p class="told" id="handed" hidden></p>
+    <div id="list"></div>
+  </section>
+</main>
+<script>
+(() => {
+  /*공통*/
+  const KEY = 'observe', load = () => read(KEY, {students: [], records: []})
+  let data = load(), shown = '', editing = null
+  const keep = () => localStorage.setItem(KEY, JSON.stringify(data))
+  const inGroup = () => data.students.filter(s => !$('group').value || s.group === $('group').value)
+  const subjects = () => [...new Set(data.records.map(r => r.subject))]
+  const choices = (box, first, list) => { const was = box.value; box.replaceChildren(el('option', first, {value: ''}), ...list.map(v => el('option', v, {value: v}))); box.value = list.includes(was) ? was : '' }
+  function draw() {
+    choices($('group'), '모든 반', groupsOf(data.students)); choices($('only'), '모든 과목', subjects())
+    $('subjects').replaceChildren(...subjects().map(value => el('option', '', {value})))
+    const only = $('only').value, seen = data.records.filter(r => !only || r.subject === only), count = s => seen.filter(r => r.who === s.id).length, students = inGroup()
+    if (!students.some(s => s.id === shown)) shown = ''
+    $('students').replaceChildren(...[{id: '', name: '모두'}, ...students.filter(s => !$('none').checked || !count(s))].map(s => {
+      const li = el('li'), pick = el('button', named(s), {type: 'button', className: 'pick', onclick: () => { shown = s.id; draw(); if (s.id && !editing) $('who').value = s.id }})
+      pick.setAttribute('aria-current', shown === s.id); li.append(pick, ...(s.id ? [el('small', `${count(s)}건`)] : [])); return li
+    }))
+    const was = $('who').value
+    $('who').replaceChildren(...data.students.map(s => el('option', [s.group, named(s)].filter(Boolean).join(' '), {value: s.id}))); if (data.students.some(s => s.id === was)) $('who').value = was
+    const words = $('find').value.trim().toLowerCase().split(/\s+/).filter(Boolean), of = id => data.students.find(s => s.id === id)
+    const list = seen.filter(r => students.some(s => s.id === r.who) && (!shown || r.who === shown) && words.every(w => [named(of(r.who)), r.subject, r.text].join('\n').toLowerCase().includes(w))).sort((a, b) => b.day.localeCompare(a.day) || b.at - a.at)
+    $('hand').textContent = only ? `${only} 세특 맡기기` : '세특 맡기기'; $('hand').hidden = !data.records.length
+    $('list').replaceChildren(...(list.length ? list.map(r => {
+      const box = el('article'), head = el('header'), end = el('span', '', {className: 'end'})
+      end.append(el('button', '고치기', {type: 'button', onclick: () => edit(r)}), drop('지우기', () => { data.records = data.records.filter(x => x !== r); keep(); if (editing === r) reset(); else draw() }))
+      head.append(el('b', named(of(r.who))), el('span', `${r.day} · ${r.subject}`), end); box.append(head, el('p', r.text)); return box
+    }) : [el('p', data.students.length ? '보일 기록이 없습니다.' : '왼쪽에 학생을 넣고 시작하세요.', {className: 'empty'})]))
+  }
+  function edit(r) { editing = r; $('day').value = r.day; $('who').value = r.who; $('subject').value = r.subject; $('text').value = r.text; $('save').textContent = '고친 것 적기'; $('cancel').hidden = false; $('text').focus() }
+  // 과목과 날짜는 남겨 둔다. 한 시간에 여러 학생을 잇달아 적는다.
+  function reset() { editing = null; $('text').value = ''; $('day').value ||= today(); $('save').textContent = '적기'; $('cancel').hidden = true; draw() }
+  $('record').onsubmit = event => {
+    event.preventDefault()
+    const value = {day: $('day').value, who: $('who').value, subject: $('subject').value.trim(), text: $('text').value.trim()}
+    if (!value.who || !value.subject || !value.text) return
+    if (editing) Object.assign(editing, value); else data.records.push({...value, at: Date.now()})
+    keep(); reset(); $('text').focus()
+  }
+  $('cancel').onclick = reset
+  // 보고 있는 반과 과목의 기록을 새 일의 자료로 넘긴다. 기록이 없는 학생도 넣어, 근거가 없는 것이 드러나게 한다. 보내는 것은 선생님이 한다.
+  $('hand').onclick = async () => {
+    const tell = text => { $('handed').textContent = text; $('handed').hidden = false }, only = $('only').value
+    if (!only && subjects().length > 1) { $('only').focus(); return tell('어느 과목인지 먼저 골라 주세요.') }
+    const subject = only || subjects()[0], rows = inGroup().flatMap(s => { const mine = data.records.filter(r => r.who === s.id && r.subject === subject).sort((a, b) => a.day.localeCompare(b.day)); return (mine.length ? mine : [{day: '', text: ''}]).map(r => [s.number, s.group, s.no, s.name, subject, r.day, r.text].map(v => String(v ?? ''))) })
+    try { await athena.hand({name: `${subject} 관찰 기록`, rows: [['학번', '반', '번호', '이름', '과목', '날짜', '본 것'], ...rows], say: `이 관찰 기록으로 ${subject} 세특 초안을 써 줘. 기록이 없는 학생은 비워 두고 알려 줘.`}) } catch (error) { tell(error.message) }
+  }
+  $('addStudent').onsubmit = event => { event.preventDefault(); const name = $('newName').value.trim(); if (name) { data.students.push({id: newId(), name, group: $('group').value}); keep() } $('newName').value = ''; draw(); $('newName').focus() }
+  $('roster').onclick = () => fromRoster($('told'), people => { const n = join(data.students, people); keep(); draw(); return n })
+  for (const id of ['group', 'none', 'only', 'find']) $(id).oninput = draw
+  addEventListener('storage', () => { data = load(); draw() })
+  reset()
+})()
+</script>
+</body>
+</html>

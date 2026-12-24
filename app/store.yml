@@ -1,0 +1,23 @@
+# Microsoft Store에 올릴 묶음(MSIX). 먼저 app/bundle.mjs를 돌린다. 서명과 업데이트는 스토어가 한다.
+# 아래 앞의 세 값은 파트너 센터에서 예약한 이름의 제품 ID다(제품 관리 > 제품 ID).
+extends: app/installer.yml
+appxManifestCreated: ./app/store/number.cjs # 스토어가 받는 묶음 번호로 바꾼다. 앱에 보이는 버전은 그대로다
+executableName: athena # 스토어는 파일 이름에 한글을 쓰지 말라고 한다
+directories: {output: dist/store, buildResources: app/store}
+extraResources: # 두 번째는 PDF를 읽는 부품, 세 번째는 브라우저를 다루는 부품
+  - {from: dist/engine/pack/resources/runtime, to: runtime}
+  - {from: dist/engine/pack/resources/app/app/pdf/node_modules, to: app/app/pdf/node_modules}
+  - {from: dist/engine/pack/resources/app/app/browser/node_modules, to: app/app/browser/node_modules}
+win: {target: appx, icon: app/icon.ico}
+appx:
+  identityName: Kohkyuhyun.3681980909E6A
+  publisher: CN=95C11549-397A-4965-B49E-68FCF9B234F8
+  publisherDisplayName: Kohkyuhyun
+  applicationId: Athena
+  displayName: 아테나
+  backgroundColor: transparent
+  languages: [ko-KR]
+  minVersion: 10.0.19041.0
+  maxVersionTested: 10.0.26100.0
+  customExtensionsPath: app/store/extensions.xml
+  artifactName: athena-${version}.msix

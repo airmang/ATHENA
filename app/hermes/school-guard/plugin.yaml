@@ -1,0 +1,8 @@
+name: school-guard
+version: "1.0.0"
+description: "기억과 스킬에 학생 정보가 저장되지 않게 저장 직전에 검사한다."
+author: "아테나"
+provides_hooks:
+  - pre_tool_call
+  - pre_llm_call
+  - on_session_open

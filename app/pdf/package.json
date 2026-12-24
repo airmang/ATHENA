@@ -1,0 +1,9 @@
+{
+  "name": "school-agent-pdf",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PDF 첨부를 글로 읽는 데만 쓰는 묶음. kordoc은 여기에만 깔려 앱의 다른 파일은 부르지 못한다",
+  "dependencies": {
+    "kordoc": "4.25.96"
+  }
+}

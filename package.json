@@ -1,0 +1,27 @@
+{
+  "name": "school-agent",
+  "version": "0.2.0",
+  "private": true,
+  "description": "아테나. 교사가 말로 학교 업무를 맡기는 데스크톱 에이전트",
+  "license": "AGPL-3.0-or-later",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "postinstall": "npm ci --prefix app/pdf --omit=optional --ignore-scripts && npm ci --prefix app/browser --omit=optional --ignore-scripts",
+    "start": "electron app/main.cjs",
+    "pack": "node app/verify-bundle.mjs && electron-builder --win --publish never --config app/installer.yml",
+    "pack:store": "node app/verify-bundle.mjs && electron-builder --win --publish never --config app/store.yml",
+    "pack:exe-beta": "node app/verify-bundle.mjs --beta && electron-builder --win --publish never --config app/installer-beta.yml",
+    "pack:beta": "node app/verify-bundle.mjs --beta && electron-builder --win --publish never --config app/store-beta.yml",
+    "app": "npm start",
+    "test": "node --test app/tests/guard.test.cjs app/tests/work.test.cjs app/tests/tools.test.cjs app/tests/box.test.cjs app/tests/face.test.cjs app/tests/beta.test.cjs app/tests/eval.test.mjs app/tests/today.test.mjs app/tests/read.test.mjs app/tests/rich.test.mjs app/tests/skills.test.mjs && uv run --directory app/engine python -m pytest -q",
+    "test:app": "npm test"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "electron": "41.10.7",
+    "electron-builder": "26.18.0",
+    "playwright": "1.65.2"
+  }
+}

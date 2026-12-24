@@ -1,0 +1,65 @@
+# PR마다 회귀 시험(npm test)을 돌린다. 실제 AI를 쓰는 시험은 여기서 돌리지 않는다.
+name: 회귀 시험
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # 시험은 Electron 창을 띄우지 않는다. 내려받지 않아 빠르고, 내려받기 실패로 멈추지 않는다.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: npm ci --include=dev
+      - run: uv sync --project app/engine --locked
+      - run: uv sync --project app/hwpx-tools --locked
+      - run: npm test
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: npm ci --include=dev
+      - run: uv sync --project app/engine --locked
+      - run: uv sync --project app/hwpx-tools --locked
+      - run: npm test
+  docs:
+    # 문서 사이트가 찍히는지, 글끼리 잇는 링크가 끊기지 않았는지만 본다. 올리지는 않는다.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix docs
+      - run: npm run build --prefix docs

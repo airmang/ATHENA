@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>제출물 확인</title>
+<!-- 아테나 업무 견본: 누가 냈는지 눌러서 적는다. 적은 것은 이 페이지의 브라우저 저장소에만 두고, 아테나가 이 PC의 페이지 폴더에 옮겨 둔다. -->
+<style>
+/*공통 모양*/
+  #marks { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 0 12px; margin: 0; padding: 0; list-style: none; }
+  #marks button { display: flex; width: 100%; justify-content: space-between; border: 0; border-bottom: 1px solid var(--line); padding: 7px 4px; text-align: left; } #marks button[aria-pressed=true] { background: var(--tint); } #marks small { color: var(--soft); } #marks button[aria-pressed=true] small { color: var(--green); }
+  #left { white-space: pre-wrap; user-select: all; margin: 4px 0 12px; } #things small { white-space: nowrap; }
+</style>
+<script type="application/json" id="athena-tool">{}</script>
+</head>
+<body>
+<main>
+  <section>
+    <h1>제출물 확인</h1>
+    <p class="help">누가 냈는지 이름을 눌러 적습니다. 이 PC에만 남습니다.</p>
+    <h2>제출물</h2>
+    <ul class="names" id="things"></ul>
+    <form id="add"><label for="title">새 제출물</label><input id="title" placeholder="예: 현장체험학습 동의서" maxlength="40" required>
+      <label for="due">마감</label><input id="due" type="date"><label for="group">받을 학생</label><select id="group"></select>
+      <p><button class="main">만들기</button></p></form>
+    <h2>학생</h2>
+    <form class="add" id="addStudent"><input id="newName" aria-label="학생 이름" placeholder="학생 이름" maxlength="20"><button>넣기</button></form>
+    <button type="button" id="roster">학생 명단에서 가져오기</button>
+    <div id="told"></div>
+  </section>
+  <section id="sheet"></section>
+</main>
+<script>
+(() => {
+  /*공통*/
+  const KEY = 'handin', load = () => read(KEY, {students: [], things: []})
+  let data = load(), shown = ''
+  const keep = () => localStorage.setItem(KEY, JSON.stringify(data))
+  const inside = t => data.students.filter(s => !t.group || s.group === t.group), missing = t => inside(t).filter(s => !t.done[s.id])
+  function draw() {
+    const now = data.things.find(t => t.id === shown) || data.things[0]
+    shown = now?.id || ''
+    $('things').replaceChildren(...data.things.map(t => {
+      const li = el('li'), pick = el('button', t.title, {type: 'button', className: 'pick', onclick: () => { shown = t.id; draw() }})
+      pick.setAttribute('aria-current', t === now); li.append(pick, el('small', missing(t).length ? `남은 학생 ${missing(t).length}명` : '모두 냄')); return li
+    }))
+    const group = $('group').value
+    $('group').replaceChildren(el('option', '모두', {value: ''}), ...groupsOf(data.students).map(g => el('option', g, {value: g}))); $('group').value = groupsOf(data.students).includes(group) ? group : ''
+    if (!now) return $('sheet').replaceChildren(el('p', data.students.length ? '왼쪽에서 제출물을 만들면 학생 이름이 나옵니다.' : '왼쪽에서 학생을 먼저 넣고, 제출물을 만들어 주세요.', {className: 'empty'}))
+    const all = inside(now), left = missing(now), late = day => now.due && day > now.due, bar = el('div', '', {className: 'bar'}), names = left.map(s => all.filter(x => x.name === s.name).length > 1 ? named(s) : s.name).join(', ')
+    bar.append(el('span', `${all.length}명 가운데 ${all.length - left.length}명 냄${now.due ? ` · 마감 ${now.due}` : ''}`), ...(left.length ? [el('button', '안 낸 학생 이름 복사', {type: 'button', onclick: event => { getSelection().selectAllChildren($('left')); document.execCommand('copy'); event.currentTarget.textContent = '복사했습니다' }})] : []),
+      drop('이 제출물 지우기', () => { data.things = data.things.filter(t => t !== now); keep(); draw() }))
+    const marks = el('ul', '', {id: 'marks'})
+    marks.append(...all.map(s => {
+      const day = now.done[s.id], li = el('li'), b = el('button', '', {type: 'button', onclick: () => { if (now.done[s.id]) delete now.done[s.id]; else now.done[s.id] = today(); keep(); draw(); document.querySelector(`[data-id="${s.id}"]`)?.focus() }})
+      b.dataset.id = s.id; b.setAttribute('aria-pressed', Boolean(day)); b.append(el('span', named(s)), el('small', day ? late(day) ? '늦게 냄' : '냄' : '')); li.append(b); return li
+    }))
+    $('sheet').replaceChildren(el('h1', now.title), bar, el('h2', left.length ? '안 낸 학생' : '모두 냈습니다'), el('p', names, {id: 'left'}), marks)
+  }
+  $('add').onsubmit = event => { event.preventDefault(); const title = $('title').value.trim(); if (!title) return; const t = {id: newId(), title, due: $('due').value, group: $('group').value, done: {}}; data.things.unshift(t); shown = t.id; keep(); $('title').value = $('due').value = ''; draw() }
+  $('addStudent').onsubmit = event => { event.preventDefault(); const name = $('newName').value.trim(); if (name) { data.students.push({id: newId(), name}); keep() } $('newName').value = ''; draw(); $('newName').focus() }
+  $('roster').onclick = () => fromRoster($('told'), people => { const n = join(data.students, people); keep(); draw(); return n })
+  addEventListener('storage', () => { data = load(); draw() })
+  draw()
+})()
+</script>
+</body>
+</html>

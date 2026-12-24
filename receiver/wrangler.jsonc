@@ -1,0 +1,9 @@
+{
+  // 아테나 베타 사용 기록을 받는 곳. 올리는 법은 README.md
+  "name": "athena-beta",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  // 요청 기록에는 접속 주소(IP)가 남을 수 있어 끈다.
+  "observability": {"enabled": false},
+  "d1_databases": [{"binding": "DB", "database_name": "athena-beta", "database_id": "933dfbce-f42b-44f9-9fbf-10948a520c7f"}]
+}
