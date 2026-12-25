@@ -32,7 +32,7 @@ AI가 받은 말
 담임 [교사1] 선생님 이름으로 써 줘.
 ```
 
-Microsoft Store에 올릴 준비를 하고 있습니다. 내려받을 설치 파일은 아직 없습니다. 이 저장소에는 스토어에 올리는 판의 소스를 둡니다.
+[Microsoft Store](https://apps.microsoft.com/detail/9NH101VXHQK1)에서 받습니다. 이 저장소에는 스토어에 올리는 판의 소스를 둡니다.
 
 ## 가리기
 
