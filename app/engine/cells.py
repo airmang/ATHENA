@@ -19,10 +19,12 @@ from lxml import etree
 from openpyxl.formula.translate import Translator
 from openpyxl.styles.numbers import BUILTIN_FORMATS_REVERSE
 from openpyxl.utils import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
+from openpyxl.utils.cell import SHEETRANGE_RE
 
 from edit import EditError
 
 MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+DRAWN = "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}"
 LINK = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 
 
@@ -129,8 +131,42 @@ def _unchain(parts: dict[str, bytes], book: str) -> None:
             parts[owner] = _bytes(root)
 
 
+def floats(data: bytes, title: str) -> tuple[str, object, list[tuple]]:
+    """시트에 얹은 그림, 도형, 차트. 파일 자리와 뿌리, 그리고 하나마다 (걸친 첫 줄, 끝 줄, 첫 열, 끝 열, 자리를 적은 요소)."""
+    parts = _parts(data)
+    place = _book(parts)[1][title]
+    root, (folder, name) = _xml(parts[place]), posixpath.split(place)
+    _number_rows(root)
+    if (link := root.find(MAIN + "drawing")) is None:
+        return "", None, []
+    target = next(r.get("Target") for r in _xml(parts[f"{folder}/_rels/{name}.rels"]) if r.get("Id") == link.get(LINK))
+    at = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
+    drawing, found = _xml(parts[at]), []
+    tall, usual = {int(r.get("r")): float(r.get("ht")) for r in root.find(MAIN + "sheetData") if r.get("ht")}, root.find(MAIN + "sheetFormatPr")
+    usual = float(usual.get("defaultRowHeight", 15)) if usual is not None else 15.0
+    slip = 38100  # 3포인트. 눈에 띄지 않게 옆 줄을 스친 것은 걸친 것으로 보지 않는다
+    for box in drawing.iterchildren(DRAWN + "twoCellAnchor", DRAWN + "oneCellAnchor"):
+        spot = lambda end, what: int(box.findtext(f"{DRAWN}{end}/{DRAWN}{what}"))
+        top, left = spot("from", "row") + 1, spot("from", "col") + 1
+        if box.find(DRAWN + "to") is not None:
+            bottom, right = max(top, spot("to", "row") + (spot("to", "rowOff") > slip)), max(left, spot("to", "col") + (spot("to", "colOff") > 0))
+        else:
+            bottom, right, rest = top, left, spot("from", "rowOff") + int(box.find(DRAWN + "ext").get("cy"))
+            while (rest := rest - tall.get(bottom, usual) * 12700) > slip:
+                bottom += 1
+        top += top < bottom and tall.get(top, usual) * 12700 - spot("from", "rowOff") <= slip
+        found.append((top, bottom, left, right, box))
+    return at, drawing, found
+
+
+def charted(data: bytes) -> list[tuple[str, int, int]]:
+    """차트가 값을 읽는 자리마다 (시트, 첫 줄, 끝 줄)."""
+    refs = [m for name, part in _parts(data).items() if name.startswith("xl/charts/") and name.endswith(".xml") for f in _xml(part).iter("{*}f") for m in SHEETRANGE_RE.finditer((f.text or "").strip("()"))]
+    return [(m["quoted"] or m["notquoted"].strip(","), int(m["min_row"]), int(m["max_row"] or m["min_row"])) for m in refs if m["min_row"]]
+
+
 def reorder(data: bytes, title: str, first: int, order: list[int]) -> bytes:
-    """first줄부터 order에 적힌 옛 줄을 차례로 놓는다. 줄을 통째로 옮겨 칸의 모양과 줄 높이가 따라간다. 수식이 없는 줄만 옮긴다.
+    """first줄부터 order에 적힌 옛 줄을 차례로 놓는다. 줄을 통째로 옮겨 칸의 모양과 줄 높이, 한 줄 안에 얹은 사진이 따라간다. 수식이 없는 줄만 옮긴다.
     파일 속 다른 부분은 건드리지 않는다."""
     parts = _parts(data)
     book, sheets = _book(parts)
@@ -141,6 +177,7 @@ def reorder(data: bytes, title: str, first: int, order: list[int]) -> bytes:
         raise EditError("옮길 줄이 이어져 있지 않습니다.")
     if any(cell.find(MAIN + "f") is not None for n in order for cell in rows[n]):
         raise EditError("수식이 있는 줄은 옮기지 않습니다.")
+    at, drawing, boxes = floats(data, title)
     kept = {n: (dict(rows[n].attrib), list(rows[n])) for n in order}
     for new, old in zip(range(first, first + len(order)), order):
         row, (attrib, cells) = rows[new], kept[old]
@@ -151,19 +188,33 @@ def reorder(data: bytes, title: str, first: int, order: list[int]) -> bytes:
         for cell in cells:
             cell.set("r", re.match(r"[A-Z]+", cell.get("r"))[0] + str(new))
             row.append(cell)
+    for top, bottom, _, _, box in boxes:
+        if top == bottom in order:
+            if (above := box.find(f"{DRAWN}from/{DRAWN}row")).text == str(top - 2):  # 윗줄을 조금 스친 사진은 제 줄에 맞춘다. 새 윗줄은 높이가 다르다
+                above.text, box.find(f"{DRAWN}from/{DRAWN}rowOff").text = str(top - 1), "0"
+            for node in box.iterfind(f"{DRAWN}*/{DRAWN}row"):
+                node.text = str(int(node.text) + first + order.index(top) - top)
+    if boxes:
+        parts[at] = _bytes(drawing)
     parts[sheets[title]] = _bytes(root)
     return _pack(parts)
 
 
-def add_sheet(data: bytes, title: str) -> bytes:
-    """빈 시트를 맨 뒤에 더한다. 파일 속 다른 부분은 건드리지 않는다."""
+def check_name(title: str, names) -> None:
+    """엑셀이 받는 새 시트 이름인가. names는 이미 있는 이름."""
+    if not title.strip() or len(title) > 31 or title[0] == "'" or title[-1] == "'" or re.search(r"[\\/?*\[\]:]", title) or title.lower() in {name.lower() for name in names}:
+        raise EditError("시트 이름은 31자까지이고 \\ / ? * [ ] : 를 쓸 수 없으며, 작은따옴표로 시작하거나 끝날 수 없으며, 이미 있는 이름과 달라야 합니다." + (" 이름은 〔학생1〕처럼 〔 〕로 적으면 실제 이름으로 돌아옵니다." if re.search(r"\[\D+\d+\]", title) else ""))
+
+
+def add_sheet(data: bytes, title: str, columns=()) -> bytes:
+    """빈 시트를 맨 뒤에 더한다. columns는 차례대로 열의 (너비, 숨김). 파일 속 다른 부분은 건드리지 않는다."""
     parts = _parts(data)
     book, sheets = _book(parts)
-    if not title.strip() or len(title) > 31 or title[0] == "'" or title[-1] == "'" or re.search(r"[\\/?*\[\]:]", title) or title.lower() in {name.lower() for name in sheets}:
-        raise EditError("시트 이름은 31자까지이고 \\ / ? * [ ] : 를 쓸 수 없으며, 작은따옴표로 시작하거나 끝날 수 없으며, 이미 있는 이름과 달라야 합니다.")
+    check_name(title, sheets)
     folder, name = posixpath.split(book)
     n = next(n for n in range(1, 10000) if f"{folder}/worksheets/sheet{n}.xml".lower() not in {p.lower() for p in parts})
-    parts[f"{folder}/worksheets/sheet{n}.xml"] = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN[1:-1]}"><sheetData/></worksheet>'.encode()
+    cols = "".join(f'<col min="{c}" max="{c}" width="{width}" customWidth="1"{" hidden=" + chr(34) + "1" + chr(34) if hidden else ""}/>' for c, (width, hidden) in enumerate(columns, 1))
+    parts[f"{folder}/worksheets/sheet{n}.xml"] = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN[1:-1]}">{cols and f"<cols>{cols}</cols>"}<sheetData/></worksheet>'.encode()
     rels = _xml(parts[f"{folder}/_rels/{name}.rels"])
     link = next(f"rId{i}" for i in range(1, 10000) if f"rId{i}" not in {r.get("Id") for r in rels})
     kind = next((r.get("Type") for r in rels if r.get("Type", "").endswith("/worksheet")), "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet")
@@ -188,7 +239,7 @@ def protect(cell, value, allow_formula: bool) -> None:
 
 @dataclass(frozen=True)
 class Constant:
-    """이전 판의 실제 값. '='로 시작하는 글도 수식으로 바꾸지 않는다."""
+    """이전 판의 실제 값. kind가 f일 때만 수식이고, 다른 때는 '='로 시작하는 글도 수식으로 바꾸지 않는다."""
     value: object
     kind: str
     number_format: str | None = None
@@ -222,17 +273,54 @@ def _format(parts, book, cell, code):
     parts[path] = _bytes(root)
 
 
-def patch(data: bytes, edits: dict[str, dict[str, object]], stale=lambda value: True) -> bytes:
-    """edits는 {시트: {칸: 값}}. 값이 "="로 시작하면 수식이다. 저장된 계산값 가운데 stale인 것은 지워 엑셀이 열 때 다시 계산하게 한다."""
+def _heads(parts, sheet: str, cells: dict) -> dict:
+    """엑셀 표의 머리 칸을 바꾸면 표가 따로 적어 둔 열 이름도 바꾼다. 둘이 다르면 엑셀이 파일에 문제가 있다고 한다. 머리 칸의 값은 글이어야 하므로 글로 바꿔 돌려준다."""
+    folder, name = posixpath.split(sheet)
+    cells = dict(cells)
+    for link in _xml(parts.get(f"{folder}/_rels/{name}.rels", b"<none/>")):
+        if not link.get("Type", "").endswith("/table"):
+            continue
+        path = posixpath.normpath(posixpath.join("/" + folder, link.get("Target"))).lstrip("/")
+        root = _xml(parts[path])
+        left, top, _, _ = range_boundaries(root.get("ref"))
+        columns = list(root.iter(MAIN + "tableColumn"))
+        after = [cells.get(f"{get_column_letter(left + n)}{top}", column.get("name")) for n, column in enumerate(columns)]  # 머리 칸 둘을 서로 바꿀 수 있게, 다 고친 뒤의 이름끼리 견준다
+        after = [str(value.value if isinstance(value, Constant) else value).lower() for value in after]
+        for n, column in enumerate(columns):
+            ref, old = f"{get_column_letter(left + n)}{top}", column.get("name")
+            if ref not in cells or root.get("headerRowCount") == "0":
+                continue
+            value = cells[ref].value if isinstance(cells[ref], Constant) else cells[ref]
+            new = "" if value is None else str(value)
+            if not new.strip() or new.startswith("=") or after.count(new.lower()) > 1:
+                raise EditError(f"{ref}는 엑셀 표의 머리 칸입니다. 비우거나 수식을 넣을 수 없고, 같은 표의 다른 머리 칸과 이름이 달라야 합니다.")
+            if new != old and any(re.search(rf"\[@?{re.escape(old)}\]", f.text or "") for file, part in parts.items() if file.startswith("xl/") and file.endswith(".xml")
+                                  for f in _xml(part).iter(*(MAIN + kind for kind in ("f", "formula", "calculatedColumnFormula", "totalsRowFormula", "definedName")))):
+                raise EditError(f"{ref}의 이름 '{old}'을 부르는 수식이 있어 바꾸지 않았습니다. 엑셀에서 바꾸면 수식도 함께 바뀝니다.")
+            column.set("name", new)
+            cells[ref] = Constant(new, "s")
+        parts[path] = _bytes(root)
+    return cells
+
+
+def patch(data: bytes, edits: dict[str, dict[str, object]], stale=lambda value: True, spill: bool = False) -> bytes:
+    """edits는 {시트: {칸: 값}}. 값이 "="로 시작하면 수식이다. 저장된 계산값 가운데 stale인 것은 지워 엑셀이 열 때 다시 계산하게 한다.
+    spill이면 배열 수식(FILTER, SORT)이 채운 칸을 고치려 할 때 멈추지 않고 그 칸도 지워 다시 계산하게 한다."""
     parts = _parts(data)
     book, sheets = _book(parts)
+    looks, old = {}, False  # 칸마다 새 서식을 만들면 큰 표에서 서식이 넘친다
     for title, cells in edits.items():
+        cells = _heads(parts, sheets[title], cells)
         root = _xml(parts[sheets[title]])
         _number_rows(root)
         for f in root.iter(MAIN + "f"):
             if f.get("t") in ("array", "dataTable") and f.get("ref"):
                 left, top, right, bottom = range_boundaries(f.get("ref"))
-                if any(top <= r <= bottom and left <= c <= right for r, c in map(coordinate_to_tuple, cells)) and (left, top) != (right, bottom):
+                inside = [ref for ref in cells if (at := coordinate_to_tuple(ref)) and top <= at[0] <= bottom and left <= at[1] <= right]
+                if spill and inside:
+                    old = True  # 비운 칸은 엑셀이 다시 계산해야 채워진다
+                    cells = {**cells, **{ref: None for ref in inside if coordinate_to_tuple(ref) != (top, left)}}
+                elif inside and (left, top) != (right, bottom):
                     raise EditError(f"{f.get('ref')}는 여러 칸을 한꺼번에 계산하는 배열 수식이라 한 칸만 고칠 수 없습니다. 엑셀에서 고쳐 주세요.")
         there = {c.get("r"): c for c in root.iter(MAIN + "c")}
         for ref, value in cells.items():
@@ -244,7 +332,11 @@ def patch(data: bytes, edits: dict[str, dict[str, object]], stale=lambda value: 
             constant = value if isinstance(value, Constant) else None
             if constant is not None:
                 if constant.number_format:
-                    _format(parts, book, cell, constant.number_format)
+                    look = cell.get("s", "0"), constant.number_format
+                    if look not in looks:
+                        _format(parts, book, cell, constant.number_format)
+                        looks[look] = cell.get("s")
+                    cell.set("s", looks[look])
                 value = constant.value
             if value is None or value == "":
                 continue
@@ -254,7 +346,7 @@ def patch(data: bytes, edits: dict[str, dict[str, object]], stale=lambda value: 
             elif isinstance(value, date):
                 cell.set("t", "d")
                 etree.SubElement(cell, MAIN + "v").text = value.isoformat()
-            elif constant is None and isinstance(value, str) and value.startswith("="):
+            elif (constant is None or constant.kind == "f") and isinstance(value, str) and value.startswith("="):
                 etree.SubElement(cell, MAIN + "f").text = value[1:]
             elif isinstance(value, (bool, int, float)):
                 if isinstance(value, bool):
@@ -269,7 +361,6 @@ def patch(data: bytes, edits: dict[str, dict[str, object]], stale=lambda value: 
         if size is not None:
             root.remove(size)
         parts[sheets[title]] = _bytes(root)
-    old = False
     for name in sheets.values():
         root = _xml(parts[name])
         cells = [c for c in root.iter(MAIN + "c") if c.find(MAIN + "f") is not None and (c.find(MAIN + "v") is None or stale(c.find(MAIN + "v").text or ""))]
@@ -308,7 +399,7 @@ def rename(data: bytes, names: dict[str, str]) -> bytes:
         return "'" + escape(names[plain[match[0].rstrip("!").strip("'")]].replace("'", "''")) + "'!"
     for name, part in parts.items():
         if name.startswith("xl/") and name.endswith(".xml") and not name.endswith("sharedStrings.xml"):
-            text = part.decode("utf-8")
+            text = (_bytes(_xml(part)) if b"&#" in part else part).decode("utf-8")  # openpyxl은 한글을 '&#54617;'처럼 적는다
             new = re.sub(r">([^<>]*!)", lambda m: ">" + call.sub(put, m[1]), text)
             if new != text:
                 parts[name] = new.encode("utf-8")
@@ -382,7 +473,7 @@ def drawn(data: bytes) -> list[str]:
         for node in root.iter(etree.Element):
             kind = etree.QName(node).localname
             if node.tag == DRAW + "p" or node.tag in (MAIN + "text", MAIN + "si", MAIN + "is"):
-                pieces = [(t.getparent().tag == MAIN + "rPh", t.text or "") for t in node.iter(DRAW + "t", MAIN + "t")]
+                pieces = [(t.getparent().tag == MAIN + "rPh", "\n" if t.tag == DRAW + "br" else t.text or "") for t in node.iter(DRAW + "t", DRAW + "br", MAIN + "t")]
                 found += ["".join(text for above, text in pieces if above == which) for which in (False, True)]  # 윗주를 본문에 이으면 전화번호나 이름이 다른 글이 된다
             elif node.tag == MAIN + "f":  # 칸에서 읽은 수식과 같은 꼴이라야 두 번 읽지 않는다
                 found.append("=" + (node.text or ""))
@@ -393,7 +484,7 @@ def drawn(data: bytes) -> list[str]:
             for key, value in node.items():
                 if key == "name" and kind in ("cmAuthor", "author"):
                     found.append("작성자: " + value)
-                elif key == "name" and kind == "section":  # 발표 자료의 구역
+                elif key == "name" and kind in ("section", "definedName"):  # 발표 자료의 구역, 엑셀에서 칸에 붙인 이름
                     found.append(value)
                 # 웹 주소가 아닌 링크(tel:01012345678, callto:…)의 번호도 본다. 웹 주소는 AI가 바꿔 돌려줄 수 있어 되돌리지 않으므로, 번호를 가리면 링크가 끊긴다
                 elif key not in ("name", "typeface", "formatCode") and kind != "rFont" and re.search(r"[가-힣@]|\d-\d{3,4}-\d{4}(?![\w-])|(?i:^\s*[a-z]{3,}:(?!//).*\d{4})", value):

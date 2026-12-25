@@ -1,4 +1,5 @@
 import zipfile
+import zlib
 
 import pytest
 
@@ -127,6 +128,13 @@ def test_프로그램을_깔라고_적힌_스킬은_받지_않는다(tmp_path):
         assert share.unpack(_zip(tmp_path / f"d{n}.zip", head))["name"] == "look"
 
 
+def test_머리말에_겹쳐_적은_별명이_있으면_펴지_않고_거절한다(tmp_path):
+    """몇백 바이트가 펴면 수 GB가 되어 PC가 멎는다."""
+    lines = ["a0: &a0 [ha, ha]"] + [f"a{n}: &a{n} [{', '.join([f'*a{n - 1}'] * 9)}]" for n in range(1, 10)]
+    with pytest.raises(EditError, match="머리말"):
+        share.unpack(_zip(tmp_path / "a.zip", "---\nname: look\ndescription: 살피기\n" + "\n".join(lines) + "\n---\n본문"))
+
+
 def test_켜기_전에_폴더_이름과_명단까지_살핀다(tmp_path):
     folder = _skill(tmp_path / "my-way")
     (folder / "assets" / "김도윤").mkdir(parents=True)
@@ -136,6 +144,14 @@ def test_켜기_전에_폴더_이름과_명단까지_살핀다(tmp_path):
     (folder / "SKILL.md").write_text("---\nname: my-way\ndeps: [x]\n---\n글", encoding="utf-8")
     with pytest.raises(EditError, match="깔라고"):
         share.look(str(folder))
+
+
+def test_켜기_전에_스크립트에_적힌_글도_살핀다(tmp_path):
+    (tmp_path / "SKILL.md").write_text("자리표를 만든다", encoding="utf-8")
+    (tmp_path / "run.py").write_text('SEAT = "김민준 010-1234-5678"', encoding="utf-8")
+    (tmp_path / "그림.png").write_bytes(b"\x89PNG\xff\xfe")
+    (tmp_path / "A.ttf").write_bytes(b"\xff" * 2_100_000)  # 큰 그림이나 글꼴이 앞에 있어도 뒤의 글을 본다
+    assert "010-1234-5678" in share.look(str(tmp_path))["found"]
 
 
 def test_내보낼_때_사람_이름과_연락처와_등록한_학생은_바꿔서_넘긴다(tmp_path):
@@ -232,3 +248,59 @@ def test_묶는_사이_명단이_바뀌어도_확인한_명단으로_바꾼다(t
     share.pack(str(folder), str(tmp_path / "a.zip"), roster=str(listed), seal=seen["seal"])
     with zipfile.ZipFile(tmp_path / "a.zip") as box:
         assert "편소이" not in "".join(box.read(n).decode("utf-8") for n in box.namelist())
+
+
+class _Raw(zipfile.ZipInfo):
+    """이름이 UTF-8이라는 표시 없이 바이트만 적는다. 윈도의 '압축'은 cp949로, 맥은 UTF-8로 이렇게 적는다."""
+    def _encodeFilenameFlags(self):
+        return self.raw, 0
+
+
+@pytest.mark.parametrize("code,twice", [("cp949", False), ("utf-8", False), ("cp949", True)])
+def test_표시_없이_적힌_한글_파일_이름을_읽고_그_안의_사람_이름도_알린다(tmp_path, code, twice):
+    with zipfile.ZipFile(tmp_path / "세특 도우미.zip", "w") as box:
+        for name, text in (("세특 도우미/SKILL.md", "---\nname: my-way\n---\n글"), ("세특 도우미/김도윤.md", "예시 글")):
+            item = _Raw("x")
+            item.raw = name.encode(code)
+            item.filename = item.orig_filename = item.raw.decode("cp437")
+            if twice:  # 덧붙이는 칸에 UTF-8 이름을 한 번 더 적는 압축 프로그램
+                more = b"\x01" + zlib.crc32(item.raw).to_bytes(4, "little") + name.encode()
+                item.extra = b"\x75\x70" + len(more).to_bytes(2, "little") + more
+            box.writestr(item, text)
+    got = share.unpack(str(tmp_path / "세특 도우미.zip"))
+    assert set(got["files"]) == {"SKILL.md", "김도윤.md"} and got["found"] == ["김도윤"]
+
+
+@pytest.mark.parametrize("head,about", [
+    ("name: 세특 도우미\ndescription: 초안을 다듬는다", "세특 도우미 - 초안을 다듬는다"),
+    ('name: "세특 도우미"\r\ndescription: >\r\n  초안을\r\n  다듬는다\r\nlicense: MIT', "세특 도우미 - 초안을 다듬는다"),
+    ("description: 세특 도우미로 초안을 다듬는다\nname: 세특 도우미", "세특 도우미로 초안을 다듬는다"),
+    ("name: 세특 도우미", "세특 도우미"),
+    ('"name": 세특 도우미', "세특 도우미"),
+    ("name: ../My_Skill", "../My_Skill"),
+])
+def test_엔진이_받지_않는_이름은_설명_앞에_옮기고_영문_이름으로_받는다(tmp_path, head, about):
+    import yaml
+    got = share.unpack(_zip(tmp_path / "a.zip", f"---\n{head}\n---\n\nname: other\n글"))
+    _, top, body = got["files"]["SKILL.md"].split("---\n", 2)
+    keys = yaml.safe_load(top)
+    assert (got["name"], keys["name"], keys["description"]) == ("shared-skill", "shared-skill", about)
+    assert ("license" in head) == ("license" in keys) and body == "\nname: other\n글"
+
+
+def test_한글_이름의_스킬도_깔라는_것과_사람_이름을_그대로_살핀다(tmp_path):
+    with pytest.raises(EditError, match="깔라고"):
+        share.unpack(_zip(tmp_path / "a.zip", "---\nname: 세특 도우미\ndescription: 글\ndeps: [a]\n---\n글"))
+    assert share.unpack(_zip(tmp_path / "b.zip", "---\nname: 김도윤 학생 세특\n---\n글"))["found"] == ["김도윤"]
+    with pytest.raises(EditError, match="이름을 찾지"):
+        share.unpack(_zip(tmp_path / "c.zip", "---\nname:\ndescription: 글\n---\n글"))
+
+
+def test_한글_이름의_스킬을_내보내도_이름이_남고_사람_이름은_가린다(tmp_path):
+    folder = _skill(tmp_path / "세특 도우미")
+    (folder / "SKILL.md").write_text("---\nname: 김도윤 학생 세특\ndescription: 초안을 다듬는다\n---\n글", encoding="utf-8")
+    seen = share.pack(str(folder))
+    share.pack(str(folder), str(tmp_path / "a.zip"), seal=seen["seal"])
+    got = share.unpack(str(tmp_path / "a.zip"))
+    assert got["name"] == seen["name"] == "shared-skill" and "김도윤" not in got["files"]["SKILL.md"]
+    assert "세특 - 초안을 다듬는다" in got["files"]["SKILL.md"]

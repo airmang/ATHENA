@@ -43,7 +43,7 @@ def digest(path):
 
 def save(path, data):
     temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    privacy.settle(temp, json.dumps(data, ensure_ascii=False))
     temp.replace(path)
 
 
@@ -64,9 +64,8 @@ def publish(copies, finish):
 
 
 def output(file, name, taken, unique=False):
-    target = Path(file["out"]) / (uuid4().hex + Path(file["path"]).suffix if unique else name)
-    suffix = target.suffix
-    base = target.stem
+    target = Path(file["out"]) / (uuid4().hex + privacy.parted(Path(file["path"]).name)[1] if unique else name)
+    base, suffix = privacy.parted(target.name)
     n = 1
     while target.exists() or target in taken:
         n += 1
@@ -81,7 +80,7 @@ def pairs(book):
 
 def name_left(book, path):
     path = Path(privacy.compose(path.name))
-    return any(book.mask(text) != text for text in (path.name, path.stem.replace("_", " ")))
+    return any(book.mask(text) != text for text in (path.name, privacy.parted(path.name)[0].replace("_", " ")))
 
 
 @dataclass
@@ -103,17 +102,32 @@ class Draft:
 
 
 class Guard:
+    stuck = False
+
     def __init__(self, home):
         self.home = Path(home).resolve()
         self.ready = False
         self.opened = set()
         self.drafts = {}
+        self.books = {}
+
+    def accepts(self, path):
+        return path.suffix.lower() in privacy.READABLE
 
     def folder(self, scope):
         return self.home / "scopes" / hashlib.sha256(scope.encode()).hexdigest() if scope else self.home
 
     def book(self, scope):
         return self.folder(scope) / "book.json"
+
+    def known(self, scope, stamp):
+        """다른 범위의 이름표. 찾기만 하고 고치지 않으므로 파일이 그대로면 읽어 둔 것을 다시 쓴다. 일이 쌓이면 수백 개를 물을 때마다 읽게 된다."""
+        kept, book = self.books.get(scope, ("", None))
+        if kept != stamp:
+            book = privacy.Book.other(self.book(scope))
+            if digest(self.book(scope)) == stamp:  # 그새 바뀌었으면 담아 두지 않는다. 이 요청은 끝에서 거절된다
+                self.books[scope] = stamp, book
+        return book
 
     def settings(self, scope=None):
         path = self.folder(scope) / "teach.json"
@@ -160,13 +174,15 @@ class Guard:
         if method == "scope/delete" and scope in self.opened and folder.is_dir():
             self.discard(scope)
             self.opened.discard(scope)
-            shutil.rmtree(folder)
+            self.books.pop(scope, None)
+            privacy.patient(lambda: shutil.rmtree(folder))
             return {"deleted": True}
         if scope and scope not in self.opened or any(s not in self.opened for s in p.get("known", [])):
             raise Fault(-32003)
         if method == "scope/close":
             self.discard(scope)
             self.opened.remove(scope)
+            self.books.pop(scope, None)
             return {}
         if method == "teach":
             return self.teach(scope, p)
@@ -207,7 +223,7 @@ class Guard:
             name = file.get("name", path.name)
             if not name or "/" in name or "\\" in name or Path(name).name != name:
                 raise Fault(-32602)
-            if path.suffix.lower() not in privacy.READABLE or Path(name).suffix.lower() != path.suffix.lower():
+            if not self.accepts(path) or privacy.parted(name)[1].lower() != privacy.parted(path.name)[1].lower():
                 raise Fault(-32004)
             if not path.is_file():
                 raise Fault(-32009)
@@ -291,7 +307,7 @@ class Guard:
         if draft.token:
             commits[draft.token] = result
         save(staged, {**data, "commits": commits})
-        publish(draft.copies, lambda: staged.replace(self.book(scope)))
+        publish(draft.copies, lambda: privacy.patient(lambda: staged.replace(self.book(scope))))
         return result
 
     def stage(self, file, n, room):
@@ -311,14 +327,14 @@ class Guard:
             book.add(word, "이름", explicit=True)
         if path:
             for file, (lines, tables) in zip(files, contents):
-                whole = "\n".join([Path(file["name"]).stem.replace("_", " "), *lines,
+                whole = "\n".join([privacy.parted(file["name"])[0].replace("_", " "), *lines,
                                    *(str(v) for table in tables for row in table for v in row)])
                 roster.apply(book, privacy.ner.Names([whole]), path, whole, tables)
         book.save()
         made, copies = [], []
         for file in files:
-            src = Path(file["name"])
-            name = book.mask(src.stem.replace("_", "\x01 ")).replace("\x01 ", "_") + src.suffix
+            stem, ext = privacy.parted(file["name"])
+            name = privacy.mask_name(book, stem) + ext
             target = Path(file["folder"]) / name
             target.parent.mkdir()
             shutil.copyfile(file["path"], target)
@@ -347,7 +363,7 @@ class Guard:
                 out = self.reapply(book, staged, hide + p.get("hide", []), path)
             else:
                 out = privacy._send(str(book), True, p.get("texts", {}), staged, [], [], hide + p.get("hide", []),
-                                    [privacy.Book(self.book(s)) for s in known], p.get("free", []),
+                                    [self.known(s, stamps[self.book(s)]) for s in known], p.get("free", []),
                                     ask_local=not p.get("draft"), roster=path, marked=p.get("marked", False),
                                     hints=p.get("hints"))
             self.masked(scope, out)
@@ -382,7 +398,7 @@ class Guard:
                 shutil.rmtree(room, ignore_errors=True)
 
     def check(self, scope, p):
-        books = [privacy.Book(self.book(name)) for name in [scope, *p.get("known", [])]]
+        books = [privacy.Book(self.book(scope)), *(privacy.Book.other(self.book(name)) for name in p.get("known", []))]
         left = [key for key, text in p.get("texts", {}).items() if any(b.mask(text) != text for b in books)]
         for file in p.get("files", []):
             path = Path(file["path"])
@@ -411,7 +427,9 @@ class Guard:
             result = privacy.receive(str(self.book(scope)), texts, files)
             # RPP는 원문에서 예약한 표기도 이 범위에서 발급하지 않았다면 모두 알린다.
             unknown = {m[0] for word in words for m in privacy.SHOWN.finditer(word)
-                       if m[0] not in book._fake and m[0][1:-1].rstrip("0123456789").isalpha()}
+                       if m[0] not in book._fake and m[0][1:-1].rstrip("0123456789").isalpha()} | set(book.unknown("\n".join(words)))
+            if self.stuck:
+                unknown |= set(result["unknown"])
             publish(copies, lambda: None)
             return {"texts": result["texts"], "files": outputs, "unknown": sorted(unknown)}
 

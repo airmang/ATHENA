@@ -21,7 +21,7 @@ for (let n = 1; n <= 6; n++) {
 // 문서가 있는 일. 대화가 길어 맨 아래로 굴려 볼 수 있다
 const tool = '<!doctype html><title>표</title><p>시험용 도구</p>', made = new Date().toISOString()
 put('home/works/00000009/판/표.html/1.html', tool); put('home/works/00000009/결과/표.html', tool)
-put('home/works/00000009/work.json', {id: '00000009', session: null, ai: 'chatgpt', project: '', link: 'acp', protect: true, desk: {files: {}, sources: {}}, sent: 0, state: 'done', status: '', messages: [{who: 'teacher', text: '표 만들어 줘', at: made}, {who: 'agent', text: Array(40).fill('한 줄입니다.').join('\n\n'), at: made}], documents: [{name: '표.html', versions: [{n: 1, file: '표.html/1.html', hash: createHash('sha256').update(tool).digest('hex'), at: made, note: '아테나가 만듦'}]}], created: made, updated: made, title: '문서 있는 일'})
+put('home/works/00000009/work.json', {id: '00000009', session: null, ai: 'chatgpt', project: '', link: 'acp', protect: true, desk: {files: {}, sources: {}}, sent: 0, state: 'done', status: '', messages: [{who: 'teacher', text: '표 만들어 줘', at: made}, {who: 'agent', text: Array(40).fill('한 줄입니다.').join('\n\n'), at: made}], documents: [{name: '표.html', versions: [{n: 1, file: '표.html/1.html', hash: createHash('sha256').update(tool).digest('hex'), at: made, note: '아테나가 만듦', about: '', uses: []}]}], created: made, updated: made, title: '문서 있는 일'})
 const app = await electron.launch({args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'app/main.cjs'],
   env: {...process.env, SCHOOL_AGENT_HOME: path.join(home, 'home'), SCHOOL_ENGINE_HOME: engine, FAKE_COUNT: path.join(home, 'count'), SCHOOL_AGENT_HERMES: JSON.stringify([process.execPath, fake])}})
 const failed = [], running = app.process()
@@ -30,8 +30,8 @@ try {
   await page.waitForSelector('#works button')
   const look = () => page.evaluate(() => {
     const box = at => { const r = document.querySelector(at).getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, high: r.height} }
-    const list = box('#works'), history = box('#history'), foot = box('#history > footer'), talk = document.getElementById('talk'), tool = box('#toolseat')
-    const top = Math.max(list.top, history.top) - 1, end = Math.min(list.bottom, foot.top) + 1 // 안쪽 목록과 바깥 목록, 바닥 줄에 잘리지 않은 것만 센다
+    const list = box('#works'), history = box('#history'), foot = box('#prefs'), talk = document.getElementById('talk'), tool = box('#toolseat')
+    const top = Math.max(list.top, history.top) - 1, end = Math.min(list.bottom, history.bottom) + 1 // 안쪽 목록과 바깥 목록에 잘리지 않은 것만 센다
     return {high: innerHeight, foot, tool, menu: box('#menu'), form: box('#form .say'), notice: box('#notice'), side: box('#side'), seen: [...document.querySelectorAll('#works button[data-id]')].filter(b => { const r = b.getBoundingClientRect(); return r.top >= top && r.bottom <= end }).length, left: talk.scrollHeight - talk.scrollTop - talk.clientHeight, rolls: talk.scrollHeight > talk.clientHeight + 100}
   })
   const tell = async on => { await page.evaluate(name => dispatchEvent(new Event(name)), on ? 'offline' : 'online'); await page.waitForSelector('#notice', {state: on ? 'visible' : 'hidden'}); await page.waitForTimeout(300) }
@@ -42,30 +42,34 @@ try {
     await page.reload(); await page.waitForSelector('#works button')
     const check = (name, f) => { try { f() } catch (error) { failed.push(name); console.log(`떨어짐 ${w}x${h} ${name}: ${error.message.split('\n')[0]}`) } }
     const shot = async name => { if (out) { fs.mkdirSync(out, {recursive: true}); await page.screenshot({path: path.join(out, `${w}x${h}-${name}.png`)}) } }
-    const settled = now => check('설정이 목록 아래에 늘 보인다', () => assert.ok(now.foot.high > 0 && now.foot.bottom <= now.high, `${now.foot.bottom} > ${now.high}`))
+    const settled = now => check('설정이 메뉴 줄 아래에 늘 보인다', () => assert.ok(now.foot.high > 0 && now.foot.bottom <= now.high, `${now.foot.bottom} > ${now.high}`))
     const clear = (now, where) => check(`알림이 입력칸을 가리지 않고 화면 안에 있다(${where})`, () => { assert.ok(now.notice.bottom <= now.form.top, `알림 아래 ${now.notice.bottom}, 입력칸 위 ${now.form.top}`); assert.ok(now.notice.high > 0 && now.notice.top >= 0 && now.notice.left >= now.side.right && now.notice.right <= w) })
 
     await open('1번째 일'); let now = await look()
     if (h > 600) check('지난 일이 셋은 보인다', () => assert.ok(now.seen >= 3, `${now.seen}개만 보임`)) // 가장 낮은 창에서는 굴려서 본다
     settled(now); await tell(true); clear(await look(), '대화'); await shot('대화'); await tell(false)
 
-    if (await page.isHidden('#menu')) await page.click('#foldmenu')
-    now = await look(); check('학교 업무를 펴면 끝까지 보인다', () => assert.ok(now.menu.high > 0 && now.menu.bottom <= now.foot.top + 1, `${now.menu.bottom} > ${now.foot.top}`)); await shot('펼침')
-    await page.evaluate(() => { document.getElementById('history').scrollTop = 0 }); settled(await look())
-    await page.focus('#foldmenu')
-    const under = await page.evaluate(() => document.querySelectorAll('#menu button').length)
-    for (let n = 0; n < under; n++) { await page.keyboard.press('Tab'); const at = await page.evaluate(() => ({name: document.activeElement.textContent, bottom: document.activeElement.getBoundingClientRect().bottom, foot: document.querySelector('#history > footer').getBoundingClientRect().top})); check('Tab으로 간 메뉴가 설정 줄에 가리지 않는다', () => assert.ok(at.bottom <= at.foot + 1, `${at.name} ${at.bottom} > ${at.foot}`)) }
+    // 목록을 접으면 캐릭터가 위 줄로 온다. 윈도의 창 단추 자리(138px)를 빼도 옆 단추를 가리지 않는다
+    await page.click('#top [data-side=history]'); await page.evaluate(() => { document.getElementById('top').style.paddingRight = '158px' })
+    const crowd = await page.evaluate(() => { const top = document.getElementById('top'), rows = [...top.children].filter(e => e.checkVisibility()).map(e => e.getBoundingClientRect()).sort((a, b) => a.left - b.left); return [top.scrollWidth <= top.clientWidth, rows.some((r, n) => n && r.left < rows[n - 1].right - 1), Boolean(top.querySelector('#athena'))] })
+    check('목록을 접으면 캐릭터가 위 줄에 오고 옆 단추와 겹치지 않는다', () => assert.deepEqual(crowd, [true, false, true])); await shot('접음')
+    await page.evaluate(() => { document.getElementById('top').style.paddingRight = '' }); await page.click('#rail [data-side=privacy]'); await page.click('#rail [data-side=privacy]')
+    const shutAgain = await page.isHidden('#side'); check('접어 둔 채 보호를 열었다 닫으면 다시 접힌다', () => assert.equal(shutAgain, true)); await page.click('#top [data-side=history]')
+    await page.click('#seekall'); const row = page.locator('#works button[data-id]').first(), was = (await row.boundingBox()).y; await page.evaluate(() => document.activeElement.blur()); const now2 = (await row.boundingBox()).y
+    check('찾기를 열고 닫아도 목록이 움직이지 않는다', () => assert.equal(now2, was))
+    await page.click('#foldmenu')
+    now = await look(); check('학교 업무를 펴면 끝까지 보인다', () => assert.ok(now.menu.high > 0 && now.menu.top >= 0 && now.menu.bottom <= now.high, `${now.menu.top}~${now.menu.bottom}`)); await shot('펼침'); await page.keyboard.press('Escape')
 
     await page.evaluate(() => { document.getElementById('history').scrollTop = 0 }); await open('문서 있는 일')
     await page.evaluate(() => { const talk = document.getElementById('talk'); talk.scrollTop = talk.scrollHeight }); await page.waitForTimeout(300)
     await tell(true); now = await look(); clear(now, '문서'); await shot('문서')
     check('알림이 떠도 대화의 맨 아래에 머문다', () => { assert.ok(now.rolls, '대화가 짧아 굴릴 것이 없음'); assert.ok(now.left < 40, `${now.left}px 떨어짐`) }); await tell(false)
-    const quick = await page.evaluate(() => [document.getElementById('side').checkVisibility(), document.getElementById('anew').checkVisibility()]); check('문서를 열어 목록이 접혀도 새 일을 시작할 단추가 보인다', () => assert.deepEqual(quick, [false, true]))
+    const quick = await page.evaluate(() => [document.getElementById('side').checkVisibility(), document.getElementById('new').checkVisibility()]); check('문서를 열어 목록이 접혀도 새 일을 시작할 단추가 보인다', () => assert.deepEqual(quick, [false, true]))
     if (quick[1]) {
       await app.evaluate(({BrowserWindow}, h) => BrowserWindow.getAllWindows()[0].setContentSize(900, h), h); await page.waitForTimeout(300)
-      const tight = await page.evaluate(() => { const top = document.getElementById('top'); return [document.getElementById('anew').checkVisibility(), top.scrollWidth <= top.clientWidth, innerWidth] }); await shot('좁은 문서'); check('가장 좁은 창에서도 위 줄이 넘치지 않는다', () => assert.deepEqual(tight, [true, true, 900]))
+      const tight = await page.evaluate(() => { const top = document.getElementById('top'); return [document.getElementById('new').checkVisibility(), top.scrollWidth <= top.clientWidth, innerWidth] }); await shot('좁은 문서'); check('가장 좁은 창에서도 위 줄이 넘치지 않는다', () => assert.deepEqual(tight, [true, true, 900]))
       await app.evaluate(({BrowserWindow}, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [w, h]); await page.waitForTimeout(300)
-      await page.click('#anew'); await page.waitForTimeout(300); const at = await page.evaluate(() => [document.getElementById('new').getAttribute('aria-current'), document.getElementById('new').checkVisibility(), document.getElementById('anew').checkVisibility()]); check('그 단추로 새 일이 열린다', () => assert.deepEqual(at, ['true', true, false])); await open('문서 있는 일')
+      await page.click('#new'); await page.waitForTimeout(300); const at = await page.evaluate(() => [document.getElementById('new').getAttribute('aria-current'), document.getElementById('new').checkVisibility()]); check('그 단추로 새 일이 열린다', () => assert.deepEqual(at, ['true', true])); await open('문서 있는 일')
     }
 
     if (await page.isHidden('#addpage')) await page.click('#top [data-side=history]')
@@ -75,13 +79,12 @@ try {
 
     // 메뉴 화면을 열어도 왼쪽 목록이 남아 다른 메뉴나 일로 바로 간다
     const shows = () => page.evaluate(() => { const box = document.getElementById('notice'), r = box.getBoundingClientRect(); return r.height > 0 && box.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) })
-    const there = () => page.evaluate(() => ({room: document.querySelector('.room[open]')?.id || '', here: [...document.querySelectorAll('#history [aria-current=true]')].map(b => b.id || b.textContent), over: (([a, b]) => a.right > b.left + 1)([document.getElementById('side'), document.querySelector('.room[open]') || document.getElementById('work')].map(e => e.getBoundingClientRect())), wide: (document.querySelector('.room[open]') || document.body).scrollWidth > (document.querySelector('.room[open]') || document.body).clientWidth + 1}))
-    const reach = async (id, room) => { await page.click(id, {timeout: 3000}).catch(() => {}); await page.waitForTimeout(400); const at = await there(); check(`목록에서 바로 간다(${id})`, () => assert.deepEqual(at, {room, here: [id.slice(1)], over: false, wide: false})) }
-    if (await page.isHidden('#menu')) await page.click('#foldmenu')
-    for (const [id, room] of [['#term', 'duties'], ['#later', 'timed'], ['#clock', 'timetable'], ['#year', 'calendar'], ['#made', 'docs'], ['#mine', 'docs'], ['#shelf', 'forms'], ['#names', 'roster'], ['#learned', 'memory'], ['#prefs', 'settings']]) { await reach(id, room); if (['#term', '#clock'].includes(id)) await shot(room) }
+    const there = () => page.evaluate(() => ({room: document.querySelector('.room[open]')?.id || '', here: [...document.querySelectorAll('#menu [aria-current=true], #rail > [aria-current=true]:not(#foldmenu), #history [aria-current=true]')].map(b => b.id || b.textContent), over: (([a, b]) => a.right > b.left + 1)([document.getElementById('side'), document.querySelector('.room[open]') || document.getElementById('work')].map(e => e.getBoundingClientRect())), wide: (document.querySelector('.room[open]') || document.body).scrollWidth > (document.querySelector('.room[open]') || document.body).clientWidth + 1}))
+    const reach = async (id, room) => { if (id !== '#prefs') await page.click('#foldmenu'); await page.click(id, {timeout: 3000}).catch(() => {}); await page.waitForTimeout(400); const at = await there(); check(`목록에서 바로 간다(${id})`, () => assert.deepEqual(at, {room, here: [id.slice(1)], over: false, wide: false})) }
+    for (const [id, room] of [['#agents', 'agentroom'], ['#term', 'duties'], ['#later', 'timed'], ['#clock', 'timetable'], ['#year', 'calendar'], ['#made', 'docs'], ['#mine', 'docs'], ['#shelf', 'forms'], ['#names', 'roster'], ['#learned', 'memory'], ['#prefs', 'settings']]) { await reach(id, room); if (['#term', '#clock'].includes(id)) await shot(room) }
     await page.locator('#works button[data-id]', {hasText: '1번째 일'}).click({timeout: 3000}).catch(() => {}); await page.waitForTimeout(400); let at = await there()
     check('메뉴 화면에서 지난 일로 바로 간다', () => assert.equal(at.room, '')); check('지난 일이 열렸다', () => assert.match(at.here.join(), /^1번째 일/))
-    await page.click('#made', {timeout: 3000}).catch(() => {}); await page.click('#new', {timeout: 3000}).catch(() => {}); at = await there(); check('메뉴 화면에서 새 일을 연다', () => assert.deepEqual([at.room, at.here], ['', ['new']]))
+    await page.click('#foldmenu'); await page.click('#made', {timeout: 3000}).catch(() => {}); await page.click('#new', {timeout: 3000}).catch(() => {}); at = await there(); check('메뉴 화면에서 새 일을 연다', () => assert.deepEqual([at.room, at.here], ['', ['new']]))
     await page.keyboard.press('Escape'); await page.waitForTimeout(200)
 
     if (h === 690) { // 답을 쓰는 동안. 지난 답은 그대로 두고 쓰는 답만 자라며, 다른 일에는 그 일의 상태가 보이지 않는다
@@ -103,7 +106,7 @@ try {
       await page.click('#new'); await page.click('#attach'); await page.waitForSelector('#files button'); await page.fill('#input', '알림장을 써 줘'); await look()
       await open(title); const hidden = await page.isHidden('.check.own')
       check('다른 일로 가면 확인 창이 비킨다', () => assert.ok(hidden))
-      await page.fill('#input', '천천히 셋. 도구 오래'); await page.click('#send'); await page.waitForFunction(() => /웹에서 찾는 중/.test(document.getElementById('messages').innerText)); await page.fill('#input', '표도 넣어 줘'); await page.click('#send'); await page.click('.queued button:has-text("지금 전하기")'); await page.waitForSelector('#messages .teacher:has-text("일하는 중에 덧붙인 말")'); await shot('끼워 넣은 말')
+      await page.fill('#input', '천천히 셋. 도구 오래'); await page.click('#send'); await page.waitForFunction(() => /웹에서 찾는 중/.test(document.getElementById('messages').innerText)); await page.fill('#input', '표도 넣어 줘'); await page.click('#send'); await page.waitForSelector('#messages .teacher:has-text("일하는 중에 덧붙인 말")'); await shot('끼워 넣은 말')
       const still = await page.evaluate(() => [document.querySelectorAll('.queued').length, document.getElementById('status').hidden]); check('일하는 중에 말을 끼워 넣는다', () => assert.deepEqual(still, [0, false]))
       await shot('다른 일에 열린 자료 확인')
       await page.click('#new'); await page.waitForSelector('.check.own .go:enabled'); await shot('확인 창'); const seen = await page.evaluate(() => { const box = document.querySelector('.check.own'), r = box.getBoundingClientRect(), text = box.querySelector('.seen').textContent; return {text, top: box.contains(document.elementFromPoint(r.x + r.width / 2, r.y + 60))} })
@@ -120,7 +123,7 @@ try {
     }
 
     if (h === 690) { // 메뉴를 오가는 일은 창 크기와 상관없어 한 번만 본다
-      const go = async at => { await page.click(at); await page.waitForTimeout(400) }
+      const go = async at => { if (await page.locator(`#menu > ${at}`).count()) await page.click('#foldmenu'); await page.click(at); await page.waitForTimeout(400) }
       for (const [id, field] of [['#term', '#duty'], ['#later', '#tdo']]) { await go(id); await page.fill(field, '쓰다 만 글'); await go('#made'); await go(id); await go(id); const left = await page.inputValue(field); check(`메뉴를 오가도 쓰던 글이 남는다(${id})`, () => assert.equal(left, '쓰다 만 글')); await page.fill(field, '') }
       await go('.room[open] .back'); await tell(true); await go('#term'); await go('.room[open] .back'); let kept = await shows(); check('메뉴에 다녀와도 떠 있던 알림이 남는다', () => assert.ok(kept)); await tell(false)
       await go('#term'); await tell(true); await page.locator('#works button[data-id]', {hasText: '1번째 일'}).click(); await page.waitForTimeout(400); kept = await page.isVisible('#notice'); check('메뉴에서 난 알림은 그 메뉴와 함께 닫힌다', () => assert.ok(!kept)); await page.evaluate(() => dispatchEvent(new Event('online')))

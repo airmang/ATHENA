@@ -1,0 +1,6 @@
+# 시험이 놓치기 쉬운 잘못만 본다. 글의 모양은 보지 않는다.
+target-version = "py312"
+extend-exclude = ["app/hermes/claude-subscription-directsdk-experimental"] # 바깥에서 가져온 플러그인
+
+[lint]
+select = ["E9", "F"]

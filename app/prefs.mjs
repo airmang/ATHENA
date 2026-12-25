@@ -31,7 +31,7 @@ export function prefs(call) {
     $('home').textContent = now.home; $('version').textContent = `아테나 ${now.version}`
   }
   // 지운 스킬과 양식이 남아 있을 때만 비우는 단추를 보인다.
-  const kept = async () => { const n = await call('kept'); $('emptykept').hidden = !n; $('emptykept').querySelector('small').textContent = `지운 스킬과 양식, 공통 자료 ${n}개가 이 PC에 남아 있습니다` }
+  const kept = async () => { const n = await call('kept'); if (!n && document.activeElement === $('emptykept')) $('storage').querySelector('.folder').focus(); $('emptykept').hidden = !n; $('emptykept').querySelector('small').textContent = `지운 스킬과 양식, 공통 자료 ${n}개가 이 PC에 남아 있습니다` }
   const draw = async () => { show(await call('prefs')); await kept() }
   $('emptykept').onclick = () => call('emptyKept').then(kept, kept).catch(() => {})
   for (const field of fields) field.onchange = () => {
@@ -51,7 +51,7 @@ export function prefs(call) {
       const code = event.code, key = /^(Key[A-Z]|Digit\d)$/.test(code) ? code.at(-1) : /^(Space|F[1-9]|F1[01])$/.test(code) ? code : ''
       const mods = [event.ctrlKey && 'Control', event.altKey && 'Alt', event.shiftKey && 'Shift'].filter(Boolean)
       if (!key || mods.length < 2 || event.metaKey) { button.textContent = HOW; return }
-      end().then(() => call('setKey', {name: button.dataset.rekey, key: [...mods, key].join('+')})).then(show, draw)
+      end().then(() => call('setKey', {name: button.dataset.rekey, key: [...mods, key].join('+')})).then(now => { $('notice').hidden = true; show(now) }, draw) // 바뀌었으면 앞서 난 실패 알림을 거둔다
     }
     if (stop) { const mine = stop.button === button; stop(); if (mine) return } // 받는 중에 다시 누르면 그만둔다
     button.textContent = '새 단축키를 눌러 주세요. Esc를 누르면 그만둡니다.'

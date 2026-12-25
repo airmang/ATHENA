@@ -16,17 +16,36 @@ auth:
   adopt_external_logins: false # 헤르메스가 다른 프로그램의 로그인을 가져다 쓰지 않는다
 platform_toolsets:
   acp: [todo, delegation, web, skills, memory]
+skills: # 답한 뒤 스킬까지 되짚지 않는다. 확장이 배우는 중의 스킬을 막아 AI만 헛되이 부른다. 기억은 되짚는다
+  creation_nudge_interval: 0
 mcp_discovery_timeout: 60
 delegation:
   gateway_mode: inline
 gateway:
   unmanaged_idle_exit_seconds: 30 # 앱이 갑자기 꺼져도(업데이트, 강제 종료) 엔진이 곧 따라 꺼진다. 남아 있으면 새 판이 켜지지 않는다
+dashboard:
+  sessions: legacy # 연결 설정을 여는 서버(hermes serve)가 엔진을 따로 띄우지 않는다. 띄우면 바꾸기 전의 설정을 읽은 엔진이 남아 다음 대화가 거기에 붙는다
+kanban: # 앱에 없는 헤르메스의 일감 판. 켤 때 부품을 읽느라 첫 대화가 늦고, 쉬는 동안에도 다섯 초마다 살핀다
+  dispatch_in_gateway: false
+  notify_in_gateway: false
 approvals:
   mode: manual # 위험한 명령은 AI가 대신 허락하지 않고 늘 교사에게 묻는다
   timeout: 1800 # 위험한 명령을 해도 되는지 교사에게 묻고 기다리는 시간. 지나면 하지 않는다
+vision:
+  replay_recent_images: 10 # 대화를 다시 열어도 최근에 본 그림 열 장까지 AI가 그대로 본다. 정하지 않으면 석 장이다
+clarify:
+  timeout: 1800 # AI가 일하다 교사에게 묻고 기다리는 시간. 지나면 AI가 알아서 이어 간다
 image_gen:
   provider: openai-codex # 연결한 ChatGPT 구독으로 그린다. ChatGPT를 연결하지 않았으면 그리는 도구가 보이지 않는다
 tts:
   provider: edge # 돈이 들지 않는 마이크로소프트의 읽어 주는 목소리
   edge:
     voice: ko-KR-SunHiNeural
+auxiliary:
+  title_generation:
+    enabled: false # 새 일마다 첫 말과 함께 대화 이름을 AI에게 따로 묻는다. 일 이름은 앱이 정해 쓰는 곳이 없다
+hooks: # 앱이 덧붙이는 지난 이야기가 길면 앞뒤 몇 줄만 AI에게 주고 나머지는 파일로 빼 둔다. 다 전하고 파일로 남기지 않는다
+  output_spill:
+    enabled: false
+logging:
+  level: WARNING # 헤르메스는 보통 교사의 말 앞부분을 기록 파일에 적는다. 앱은 그 기록을 쓰지 않으므로 경고와 오류만 적게 한다

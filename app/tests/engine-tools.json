@@ -1,0 +1,32 @@
+{
+  "engine": "3158e0779add50282a6fa69e16e4eb2a26a9a623",
+  "tools": {
+    "browser_cdp": "안 염",
+    "browser_dialog": "안 염",
+    "browser_exec": "안 염",
+    "browser_vault": "안 염",
+    "clarify": "모든 일",
+    "computer_use": "안 염",
+    "cronjob_manage": "안 염",
+    "delegate_task": "모든 일",
+    "execute_code": "안 염",
+    "image_generate": "모든 일",
+    "manage_connections": "안 염",
+    "memory": "모든 일",
+    "patch": "보호를 끈 일",
+    "process_manage": "보호를 끈 일",
+    "read_file": "보호를 끈 일",
+    "search_files": "보호를 끈 일",
+    "session_search": "안 염",
+    "skill_manage": "모든 일",
+    "skill_view": "모든 일",
+    "skills_list": "모든 일",
+    "terminal": "보호를 끈 일",
+    "text_to_speech": "모든 일",
+    "todo_list": "모든 일",
+    "vision_analyze": "보호를 끈 일",
+    "web_extract": "모든 일",
+    "web_search": "모든 일",
+    "write_file": "보호를 끈 일"
+  }
+}

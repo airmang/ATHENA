@@ -18,17 +18,25 @@ def _found(files: dict[str, str], roster: str = "") -> list[str]:
     return privacy.check([re.sub(r"[/._-]+", " ", name) + "\n" + text for name, text in files.items()], roster=roster)["found"]
 
 
-def _installs(text: str) -> bool:
-    """엔진은 스킬을 읽을 때 머리말 맨 위의 deps에 적힌 프로그램을 깔려고 한다. 엔진과 같은 방식(YAML)으로 읽어 본다."""
+def _head(text: str) -> tuple[dict, str, str]:
+    """머리말의 값, 머리말 글, 본문. 엔진과 같은 방식(YAML)으로 읽는다."""
     import yaml
-    head = re.match(r"---[ \t]*\n(.*?)\n---[ \t]*(\n|$)", text.lstrip("\ufeff").replace("\r", ""), re.S)
+    text = text.lstrip("\ufeff").replace("\r", "")
+    head = re.match(r"---[ \t]*\n(.*?\n)---[ \t]*(\n|$)", text, re.S)
     if not head:
-        return False
+        return {}, "", text
     try:
+        if any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(head[1])):  # 겹쳐 적은 별명은 몇백 바이트로 PC의 메모리를 다 쓴다
+            raise yaml.YAMLError("별명")
         keys = yaml.safe_load(head[1])
     except yaml.YAMLError as error:  # 엔진은 이럴 때 줄마다 다시 읽는다. 무엇으로 읽힐지 알 수 없으니 받지 않는다
         raise EditError("스킬의 머리말을 읽지 못했습니다.") from error
-    return isinstance(keys, dict) and bool(keys.get("deps"))
+    return keys if isinstance(keys, dict) else {}, head[1], text[head.end():]
+
+
+def _installs(text: str) -> bool:
+    """엔진은 스킬을 읽을 때 머리말 맨 위의 deps에 적힌 프로그램을 깔려고 한다."""
+    return bool(_head(text)[0].get("deps"))
 
 
 INSTALLS = "프로그램을 깔라고 적힌 스킬입니다. 아테나는 글로 된 스킬만 씁니다."
@@ -41,8 +49,12 @@ def look(folder: str, roster: str = "") -> dict:
         if not path.is_file() or "__pycache__" in path.parts:
             continue
         name, text = path.relative_to(root).as_posix(), ""
-        if path.suffix.lower() in TEXT and (size := size + path.stat().st_size) <= MAX:
-            text = path.read_text(encoding="utf-8", errors="replace")
+        try:  # 스크립트에 적힌 글도 앱의 검사(vet)처럼 본다
+            if size + path.stat().st_size <= MAX or name == "SKILL.md":
+                text = path.read_text(encoding="utf-8", errors="replace" if path.suffix.lower() in TEXT else "strict")
+                size += path.stat().st_size
+        except UnicodeDecodeError:
+            pass
         files[name] = text  # 글이 아닌 것은 이름만 본다
     if _installs(files.get("SKILL.md", "")):
         raise EditError(INSTALLS)
@@ -50,6 +62,18 @@ def look(folder: str, roster: str = "") -> dict:
 
 
 NAME = re.compile(r"^name:\s*[\"']?([a-z0-9][a-z0-9-]{0,60})[\"']?\s*$", re.M)
+
+
+def _named(text: str) -> str:
+    """헤르메스는 영문 소문자 이름의 스킬만 고친다(skill_manager_tool.py의 VALID_NAME_RE). 앱이 만드는 스킬도 이름은 영문, 설명은 한국어다.
+    한글처럼 다른 이름은 설명 앞에 옮겨 교사와 AI가 알아보게 하고, 이름은 흔한 것으로 바꾼다."""
+    keys, head, body = _head(text)
+    said, about = (" ".join(str(keys.get(key) or "").split()) for key in ("name", "description"))
+    if not said or NAME.search(head):
+        return text
+    about = (about if said in about else f"{said} - {about}" if about else said)[:1024].replace("'", "’")  # 헤르메스가 받는 설명의 길이
+    rest = re.sub(r"^[\"']?(?:name|description)[\"']?[ \t]*:.*\n(?:[ \t].*\n|\n)*", "", head, flags=re.M)
+    return f"---\nname: shared-skill\ndescription: '{about}'\n{rest}---\n{body}"
 
 
 def _check_path(name: str) -> None:
@@ -161,6 +185,7 @@ def pack(folder: str, target: str = "", roster: str = "", seal: str = "") -> dic
     paths = {p.relative_to(root).as_posix(): p for p in _paths(root)}
     _check_files((name, p.stat().st_size) for name, p in paths.items())
     files = {name: p.read_bytes() for name, p in paths.items()}
+    files["SKILL.md"] = _named(privacy._decode(files["SKILL.md"])).encode("utf-8")
     # 명단은 한 번 읽어 지문과 바꾸기에 함께 쓴다. 묶는 사이 명단이 바뀌어도 교사가 본 명단으로 바꾼다.
     listed = Path(roster).read_bytes() if roster and Path(roster).exists() else b""
     if target and seal != _seal(files, listed):
@@ -196,20 +221,29 @@ def pack(folder: str, target: str = "", roster: str = "", seal: str = "") -> dic
     return {}
 
 
+def _open(path: str) -> zipfile.ZipFile:
+    """UTF-8이라는 표시 없이 적힌 이름은 맥이면 UTF-8, 한글 윈도의 '압축'이면 cp949다. 그냥 읽으면 깨져서 사람 이름도 찾지 못한다."""
+    try:
+        return zipfile.ZipFile(path, metadata_encoding="utf-8")
+    except UnicodeDecodeError:
+        return zipfile.ZipFile(path, metadata_encoding="cp949")
+
+
 def unpack(path: str) -> dict:
     """받은 파일을 풀지 않고 읽기만 한다. 이름과 글을 돌려준다."""
     try:
-        with zipfile.ZipFile(path) as box:
+        with _open(path) as box:
             items = []
             for item in box.infolist():
                 if item.orig_filename != item.filename or stat.S_ISLNK(item.external_attr >> 16):
                     raise EditError("스킬에 잘못된 경로나 링크가 있습니다.")
-                _check_path(item.filename.removesuffix("/"))
                 if not item.is_dir():
                     items.append(item)
             heads = [PurePosixPath(i.filename) for i in items if PurePosixPath(i.filename).name == "SKILL.md"]
             if len(heads) != 1:
-                raise EditError("스킬이 하나 든 파일이 아닙니다.")
+                raise EditError('스킬 파일이 아닙니다. 아테나에서 "내보내기"로 만든 스킬 파일을 골라 주세요.')
+            for item in box.infolist():
+                _check_path(item.filename.removesuffix("/"))
             root, entries = heads[0].parent, []
             for item in items:
                 at = PurePosixPath(item.filename)
@@ -219,4 +253,5 @@ def unpack(path: str) -> dict:
             files = {name: box.read(item).decode("utf-8") for name, item in entries}
     except (OSError, zipfile.BadZipFile, UnicodeDecodeError, RuntimeError, NotImplementedError) as error:
         raise EditError("스킬 파일을 읽지 못했습니다.") from error
+    files["SKILL.md"] = _named(files["SKILL.md"])
     return {"name": _skill_name(files["SKILL.md"]), "files": files, "found": _found(files)}

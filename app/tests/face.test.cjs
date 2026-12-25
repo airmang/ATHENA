@@ -22,18 +22,30 @@ test('아바타: 자른 모습만 두고, 이름과 모습을 자리마다 따�
   const left = fs.readdirSync(root)
   assert.ok(!left.some(name => /고양이|새 그림/.test(name)) && !fs.readFileSync(path.join(root, '모습.json'), 'utf8').includes('사진')) // 원본 이름·자리와 자르다 만 것을 남기지 않는다
   faces.name('docs', ''); faces.clear('docs')
-  assert.deepEqual(faces.list().find(f => f.seat === 'docs'), {seat: 'docs', role: '문서 담당', name: '', poses: null, mine: false})
+  assert.deepEqual(faces.list().find(f => f.seat === 'docs'), {seat: 'docs', role: '문서 담당', name: '', poses: null, pick: '', own: null})
   await assert.rejects(faces.draw('../밖', 'a.gif')); assert.throws(() => faces.name('__proto__', 'x'))
 })
 
-test('베타 판에 든 기본 모습은 교사가 고른 그림이 없는 아테나에만 보이고, 정식 판 묶음에는 들지 않는다', async t => {
+test('기록이 깨졌으면 옮겨 두고 알린 뒤 처음 모습으로 시작한다', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'face-')); t.after(() => fs.rmSync(root, {recursive: true, force: true})); fs.writeFileSync(path.join(root, '모습.json'), Buffer.alloc(20)); let lost = 0
+  const faces = new Faces(root, null, undefined, () => lost++); faces.name('docs', '또박이'); assert.deepEqual([lost, fs.readdirSync(path.join(root, '깨진 파일')).length, faces.list().find(f => f.seat === 'docs').name], [1, 1, '또박이'])
+})
+
+test('기본 캐릭터는 자리마다 골라 쓰고, 처음에는 아테나만 투구이며, 교사가 넣은 그림은 지우기 전까지 남는다', async t => {
   const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'face-')), '아바타'); t.after(() => fs.rmSync(path.dirname(root), {recursive: true, force: true}))
-  const faces = new Faces(root, async (file, target, seat) => { fs.writeFileSync(path.join(target, `${seat}.rest.webp`), 'mine'); return {rest: {n: 1, ms: 100}} }), me = () => faces.list()[0]
-  assert.deepEqual(faces.list().map(f => Boolean(f.poses)), [true, false, false, false]); assert.equal(me().poses.done.n, 30); assert.equal(me().mine, false)
-  await faces.draw('athena', 'a.gif'); assert.equal(me().mine, true); assert.equal(me().poses.work, undefined)
-  faces.clear('athena'); assert.equal(me().mine, false); assert.ok(me().poses.work)
-  const yml = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8')
-  assert.match(yml('installer.yml'), /'!app\/beta\/\*\*'/); assert.match(yml('store-beta.yml'), /'app\/beta\/\*\*'/); assert.doesNotMatch(yml('store.yml'), /beta/)
+  const faces = new Faces(root, async (file, target, seat) => { fs.writeFileSync(path.join(target, `${seat}.rest.webp`), 'mine'); return {rest: {n: 1, ms: 100}} }), at = seat => faces.list().find(f => f.seat === seat), me = () => at('athena')
+  assert.deepEqual(faces.kinds().map(k => [k.id, k.title, k.look.n]), [['helmet', '투구', 48], ['owl', '부엉이', 48], ['olive', '올리브', 48], ['drops', '세 방울', 48]])
+  assert.deepEqual(faces.list().map(f => f.pick), ['helmet', '', '', '']); assert.deepEqual(Object.keys(me().poses), ['rest', 'work', 'ask', 'done'])
+  faces.pick('docs', 'owl'); assert.equal(at('docs').pick, 'owl'); assert.ok(at('docs').poses.ask); assert.equal(me().pick, 'helmet')
+  faces.pick('docs'); assert.equal(at('docs').poses, null)
+  await faces.draw('athena', 'a.gif'); assert.deepEqual([me().pick, Object.keys(me().poses)], ['', ['rest']]) // 고른 그림은 기본 캐릭터와 섞이지 않는다
+  faces.pick('athena', 'drops'); assert.equal(me().pick, 'drops'); assert.equal(me().own.n, 1)
+  faces.pick('athena'); assert.equal(me().poses.rest.n, 1)
+  faces.pick('athena', 'owl'); await faces.draw('athena', 'b.gif'); assert.equal(me().pick, '')
+  faces.clear('athena'); assert.equal(me().pick, 'helmet'); assert.equal(me().own, null)
+  assert.throws(() => faces.pick('athena', '../밖')); assert.throws(() => faces.pick('athena', '__proto__')); assert.throws(() => faces.pick('../밖', 'owl'))
+  faces.pick('data', 'olive'); faces.name('data', '돌이'); faces.drop('data'); assert.deepEqual([at('data').name, at('data').poses], ['', null])
+  assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', 'installer.yml'), 'utf8'), /'!app\/face/) // 묶음에 든다
 })
 
 test('공개 프로그램 고지: 담긴 파이썬·노드 부품과 폴더에 놓인 라이선스 글을 모으고, 같은 글은 한 번만 싣는다', async t => {

@@ -1,0 +1,11 @@
+/* 오늘 화면의 새로 받은 파일(inbox.mjs). 오른쪽 칸의 맨 위에 둔다. */
+#inbox { grid-column: 2; grid-row: 2; } #inbox[hidden] { display: none; }
+#board { grid-template-rows: auto max-content minmax(max-content, 1fr); } #board > .week { grid-column: 1; grid-row: 2 / 4; } #board > .aside { grid-column: 2; grid-row: 3; } #board > #inbox[hidden] ~ .aside { grid-row: 2 / 4; }
+#inbox ul { margin: 0; padding: 0; list-style: none; } #inbox li { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--hairline); } #inbox li:last-child { border-bottom: 1px solid var(--hairline); } #inbox li:hover { background: var(--hover); }
+#inbox label { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 34px; padding-left: 6px; cursor: pointer; } #inbox input { flex: none; margin: 0; accent-color: var(--brand); }
+#inbox b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; } #inbox small { flex: none; margin-left: auto; color: var(--soft); font-size: 12.5px; }
+#inbox :is(li, div) button { min-height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: var(--subtle); color: var(--ink); font-size: 12.5px; } #inbox :is(li, div) button:hover:enabled { background: var(--active); }
+#inbox > div { display: flex; gap: 6px; margin-top: 10px; } #inbox > div button { min-height: 32px; } #inbox .go:enabled, #inbox .go:hover:enabled { background: var(--brand); color: var(--on-brand); }
+#inbox > p { color: var(--soft); font-size: 14px; } #inbox > p button { min-height: 0; padding: 0; border: 0; color: var(--ink); font-size: 14px; text-decoration: underline; text-underline-offset: .3em; }
+#board.bare { grid-template-rows: none; } #board.bare > :is(#inbox, .week, .aside), #board.bare > #inbox[hidden] ~ .aside { grid-column: 1; grid-row: auto; }
+@media (max-width: 64rem) { #board { grid-template-rows: none; } #board > :is(#inbox, .week, .aside), #board > #inbox[hidden] ~ .aside { grid-column: 1; grid-row: auto; } }

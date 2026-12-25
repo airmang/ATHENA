@@ -3,9 +3,19 @@ export function measured(document, measure) {
   const {style} = document.body, box = document.scrollingElement, was = Number(style.zoom) || 1, at = box.scrollTop
   style.zoom = 1
   const next = measure() || was
-  style.zoom = next
+  style.zoom = next; style.setProperty('--zoom', next) // 시트 이름 줄(sheets.py)이 창 폭에 맞추는 데 쓴다
   box.scrollTop = at * next / was
 }
+// 종이 폭을 창에 맞춘다. grown은 창에 맞춘 크기에서 손으로 더 키운 배율이다. 종이가 없는 문서면 거짓.
+export function scale(document, grown = 1) {
+  const paper = document?.querySelector('.hwpx-preview-page, .paper:not([hidden])')
+  if (!paper) return false
+  const sheet = paper.dataset.page // 엑셀은 글자가 작아지지 않게 조금만 줄이고 나머지는 옆으로 밀어 본다
+  document.body.style.padding = '12px'
+  measured(document, () => Math.min(sheet ? 1 : 1.25, Math.max(sheet ? 0.8 : 0.3, (document.documentElement.clientWidth - 28) / paper.offsetWidth)) * grown)
+  return true
+}
+export function step(grown, way) { return Math.min(3, Math.max(0.5, Math.round(grown * (way > 0 ? 1.2 : 1 / 1.2) * 100) / 100)) }
 // python-hwpx-automation 8.3.3 미리보기의 배치 보정 코드를 그대로 옮긴 것. 문서 안 스크립트는 막고 이것만 돌린다.
 export function fit(document) {
   // A cell line is the engine's line: where this browser's glyphs run wider than the cell,
@@ -144,7 +154,9 @@ export function fit(document) {
   const pages = [...document.querySelectorAll('.hwpx-engine-flow-page')];
   const hung = [...document.querySelectorAll('.hwpx-engine-page')].filter(page => page.querySelector('.hwpx-floating-table'));
   // 여기는 옮긴 것과 다르다: 창에 맞춰 키운 채로 재면 쪽에 맞는 내용까지 넘친 것으로 보므로, 재는 동안은 원래 크기로 둔다.
+  // 넘칠 수 있는 쪽이 없으면 재지 않고, 글꼴을 기다리는 중이 아니면 한 번만 잰다. 잴 때마다 문서 전체의 자리를 두 번 새로 잡는다.
+  if (!pages.length && !hung.length) return;
   const all = () => measured(document, () => { pages.forEach(spill); hung.forEach(hang); });
   all();
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(all);
+  if (document.fonts?.status === 'loading') document.fonts.ready.then(all);
 }

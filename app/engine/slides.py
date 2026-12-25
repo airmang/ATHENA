@@ -44,8 +44,19 @@ def paragraphs(slide):
         yield from found
 
 
+def lines(paragraph) -> list[list]:
+    """문단의 글 조각을 줄바꿈(Shift+Enter)에서 나눈 줄마다."""
+    found, runs = [[]], iter(paragraph.runs)
+    for node in paragraph._p:
+        if node.tag == qn("a:br"):
+            found.append([])
+        elif node.tag == qn("a:r"):
+            found[-1].append(next(runs))
+    return found
+
+
 def _text(paragraph) -> str:
-    return "".join(run.text for run in paragraph.runs)
+    return "\n".join("".join(run.text for run in line) for line in lines(paragraph))
 
 
 def read(data: bytes) -> dict[str, str]:
@@ -53,8 +64,8 @@ def read(data: bytes) -> dict[str, str]:
     return {f"{n}.{i}": _text(p) for n, slide in enumerate(deck.slides, 1) for i, p in enumerate(paragraphs(slide))}
 
 
-def outline(data: bytes) -> dict[str, dict]:
-    """장마다 글은 {자리: 글}, 표는 줄과 칸의 "[자리] 글"."""
+def outline(data: bytes, bare: bool = False) -> dict[str, dict]:
+    """장마다 글은 {자리: 글}, 표는 줄과 칸의 "[자리] 글". bare면 칸을 (자리, 글)의 목록으로 준다."""
     found = {}
     for n, slide in enumerate(Presentation(io.BytesIO(data)).slides, 1):
         texts, tables, at = {}, {}, 0
@@ -67,25 +78,26 @@ def outline(data: bytes) -> dict[str, dict]:
             else:
                 grid = tables.setdefault(shape.shape_id, [[""] * len(shape.table.columns) for _ in shape.table.rows])
                 tc = shape.table.cell(*cell)
-                grid[cell[0]][cell[1]] = ("↑" if tc._tc.vMerge else "←") if tc.is_spanned else " ".join(f"[{spot}] {text}".strip() for spot, text in spots)
+                grid[cell[0]][cell[1]] = ("↑" if tc._tc.vMerge else "←") if tc.is_spanned else spots if bare else " ".join(f"[{spot}] {text}".strip() for spot, text in spots)
         found[str(n)] = {"글": texts} | ({"표": list(tables.values())} if tables else {})
     return found
 
 
-def change(data: bytes, edits: list[dict]) -> bytes:
+def change(data: bytes, edits: list[dict], by_hand: bool = False) -> bytes:
+    """by_hand는 교사가 화면에서 고칠 때다. 자리 번호와 줄바꿈의 수는 AI에게만 알린다."""
     from edit import EditError
     deck = Presentation(io.BytesIO(data))
     places = {f"{n}.{i}": p for n, slide in enumerate(deck.slides, 1) for i, p in enumerate(paragraphs(slide))}
     for edit in edits:
-        spot, before, after = edit["spot"], edit["before"], edit["after"]
+        spot, after = edit["spot"], edit["after"]
         if spot not in places:
             raise EditError(f"{spot} 자리가 없습니다.")
-        if _text(places[spot]) != before:
+        if (before := _text(places[spot])).strip() != edit["before"].strip():  # 표로 보여 줄 때 칸의 앞뒤 띄어쓰기는 보이지 않는다
             raise EditError(f"{spot} 자리의 글이 다릅니다. 다시 읽어 주세요.")
         if places[spot]._p.find(qn("a:fld")) is not None:
             raise EditError("날짜나 장 번호가 저절로 들어가는 자리라 고치지 않았습니다. 파워포인트에서 고쳐 주세요.")
-        if "\n" in after:
-            raise EditError("한 문단 안에서 줄을 나눌 수 없습니다.")
+        if after.count("\n") != before.count("\n"):
+            raise EditError("줄은 파워포인트에서 나누거나 합쳐 주세요." if by_hand else f"한 문단 안에서 줄을 나누거나 합칠 수 없습니다. {spot} 자리의 글에 있는 줄바꿈 {before.count(chr(10))}개를 그대로 두고 고쳐 주세요.")
         _put(places[spot], before, after)
     out = io.BytesIO()
     deck.save(out)
@@ -95,9 +107,9 @@ def change(data: bytes, edits: list[dict]) -> bytes:
 
 
 def _put(paragraph, before: str, after: str) -> None:
-    """바뀐 글자만 제 글자 모양 안에서 바꾼다."""
-    runs = paragraph.runs
-    if not runs:
+    """바뀐 글자만 제 글자 모양 안에서 바꾼다. 줄바꿈은 그대로 두고 줄마다 바꾼다."""
+    from edit import EditError
+    if not before and not paragraph.runs:
         run, end = paragraph.add_run(), paragraph._p.find(qn("a:endParaRPr"))
         run.text = after
         if end is not None:  # 빈칸에 정해 둔 글자 모양을 잇는다
@@ -108,6 +120,18 @@ def _put(paragraph, before: str, after: str) -> None:
                 run._r.remove(old)
             run._r.insert(0, props)
         return
+    rest = after.split("\n")
+    for runs in lines(paragraph):
+        text = "".join(run.text for run in runs)
+        count = text.count("\n") + 1  # 글 조각 안에 줄바꿈 글자가 든 문서도 있다
+        made, rest = "\n".join(rest[:count]), rest[count:]
+        if made and not runs:
+            raise EditError("줄바꿈만 있는 빈 줄에는 글을 넣지 못합니다. 파워포인트에서 넣어 주세요.")
+        if made != text:
+            _swap(runs, text, made)
+
+
+def _swap(runs, before: str, after: str) -> None:
     head = 0
     while head < min(len(before), len(after)) and before[head] == after[head]:
         head += 1
@@ -275,7 +299,7 @@ SQUARE = ("rect", "snip1Rect", "round1Rect", "round2SameRect", "flowChartProcess
 
 def _gone(paint, place: str, what: str) -> str:
     paint.missing.add(what)
-    return f'<div class="s gone" style="{place}">{what}</div>'
+    return f'<div class="s lost" style="{place}">{what}</div>'
 
 
 def _draw(paint, tree, part, frame, art=False) -> str:
@@ -331,7 +355,8 @@ def _shape(paint, shape, part, place, props, xfrm, w, h) -> str:
     kind = geometry.get("prst") if geometry is not None else "custom" if props is not None and props.find(qn("a:custGeom")) is not None else "rect"
     if shape._element.tag == qn("p:cxnSp") or kind in ("line", "straightConnector1"):
         up = xfrm is not None and (xfrm.get("flipH") == "1") != (xfrm.get("flipV") == "1")
-        return f'<svg class="s" style="{place}overflow:visible"><line x1="0" y1="{h if up else 0}" x2="{w}" y2="{0 if up else h}" stroke="{color or "#888"}" stroke-width="{thick}"/></svg>'
+        # 너비나 높이가 0인 svg는 안의 줄까지 그려지지 않는다
+        return f'<svg class="s" style="{place}min-width:1px;min-height:1px;overflow:visible"><line x1="0" y1="{h if up else 0}" x2="{w}" y2="{0 if up else h}" stroke="{color or "#888"}" stroke-width="{thick}"/></svg>'
     css = look or ""
     if kind == "roundRect":
         guide = geometry.find(f".//{qn('a:gd')}")
@@ -491,7 +516,7 @@ CSS = """body{margin:0;padding:12px;background:#e9eae7;color:#1f2328;word-break:
 .paper{width:960px;margin:0 auto}.slide{position:relative;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.18)}.s{position:absolute;box-sizing:border-box}
 .t{position:absolute;inset:0;display:flex;flex-direction:column;box-sizing:border-box;white-space:pre-wrap}.t p{flex:none}
 table{border-collapse:collapse;table-layout:fixed}td{white-space:pre-wrap;box-sizing:border-box}
-.gone{display:grid;place-items:center;background:#f1f1ef;color:#656c76;border:1px dashed #b9bcb7;font:13px '맑은 고딕',sans-serif}
+.lost{display:grid;place-items:center;background:#f1f1ef;color:#656c76;border:1px dashed #b9bcb7;font:13px '맑은 고딕',sans-serif}
 .n{margin:6px 2px 22px;font:13px/1.6 '맑은 고딕',sans-serif;color:#50565e}.n p{margin:0;white-space:pre-wrap}.n b{color:#1f2328;font-weight:600}.note{font:13px/1.6 '맑은 고딕',sans-serif;color:#50565e;margin:0 0 10px}"""
 
 

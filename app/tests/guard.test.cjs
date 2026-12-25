@@ -6,7 +6,7 @@ delete process.env.SCHOOL_ENGINE_HOME // 말투와 담당 스킬은 시험용 �
 const {Works, document} = require('../work.cjs')
 test.after(() => document.rest())
 
-const {PYTHON, ENGINE} = require('../document.cjs')
+const {PYTHON, ENGINE, reason} = require('../document.cjs')
 const aegis = file => path.join(__dirname, '../../aegis', file)
 function setup(t, command) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-'))
@@ -116,6 +116,18 @@ for (const method of ['mask', 'commit']) test(method + ' 확정 답이 끊기면
   const [, texts, files] = past()[0].arguments
   assert.match(texts.past, /첫 글/)
   assert.deepEqual(files, [file])
+})
+
+test('AI의 답을 받은 뒤 가리개가 꺼져도 다시 켜서 실명으로 되돌리고, 끝내 못 해도 보내지 않았다고 하지 않는다', async t => {
+  const works = setup(t), {guard} = works, cut = () => guard.child.stdout.prependOnceListener('data', () => guard.child.emit('error', new Error('끊김')))
+  works.ask = async (work, prompt, options) => { options.onSend(); cut(); return prompt.match(/\[전화\d+\]/)[0] + '로 걸었습니다.' }
+  const {work, done} = works.start('010-0000-0027에 전화해 줘'); await done
+  assert.equal(work.state, 'done', work.messages.at(-1).text); assert.match(work.messages.at(-1).text, /^010-0000-0027로/)
+  cut(); assert.equal((await guard.restore(work.id, {text: '[전화1]'})).texts.text, '010-0000-0027')
+  cut(); assert.ok((await works.pairs(work.id)).some(p => p.real === '010-0000-0027')) // 이미 보낸 일의 가린 이름 보기
+  const file = path.join(works.root, '깨짐.hwpx'); fs.writeFileSync(file, '한글 문서가 아니다')
+  await assert.rejects(guard.restore(work.id, {}, [{path: file, target: file + '.새'}]), {message: '개인정보를 확인하지 못했습니다. 자료를 살펴보고 다시 시도해 주세요.'})
+  await assert.rejects(guard.mask(work.id, {draft: true, files: [{path: file, name: '깨짐.hwpx', folder: works.root}]}), {message: '개인정보를 확인하지 못했습니다. 자료를 살펴보고 다시 시도해 주세요.'})
 })
 
 test('도구가 확정 답을 잃어도 다시 물으면 가려서 주고, 놓인 사본은 다음 말을 보내기 전에 다시 가린다', async t => {
@@ -419,6 +431,33 @@ test('구판의 짝을 옮겨 같은 표기를 쓰고 재시작해도 되돌린�
   assert.equal((await works.guard.restore(scope, out.texts)).texts.text, '별빛반')
 })
 
+test('옛 이름표 자리의 판 표시만 깨졌으면 다시 만들어 잇고, 옮기지 않은 옛 이름표가 깨졌으면 보내지 않는다', async t => {
+  const works = setup(t), {work, done} = works.start('김하늘 상담 정리해 줘', [], {hide: ['김하늘']}); await done; assert.equal(work.state, 'done')
+  const marker = works.folder(work, '이름표.json'), whole = fs.readFileSync(marker, 'utf8')
+  for (const torn of ['', '\0'.repeat(whole.length), whole.slice(0, 40)]) {
+    await works.guard.close(); fs.writeFileSync(marker, torn)
+    await works.say(work.id, '김하늘 이야기를 이어서'); assert.equal(work.state, 'done', work.messages.at(-1).text)
+    assert.doesNotMatch(JSON.stringify(JSON.parse(fs.readFileSync(works.folder(work, '보낸 것', `${work.sent}.json`), 'utf8')).text), /김하늘/); assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).scope, work.id)
+  }
+  const {work: old, done: over} = works.start('안내문 써 줘', [], {protect: false}); await over
+  fs.writeFileSync(works.folder(old, '이름표.json'), '{"pairs": [{"fake": "[학생1]"'); await assert.rejects(works.guard.mask(old.id, {texts: {text: '김하늘'}}), {guard: true})
+})
+test('이름표가 깨진 일이 있으면 보내지 않고 어느 일 때문인지와 풀 길을 말하며, AI에게는 그 일의 이름을 주지 않는다', async t => {
+  const works = setup(t), first = works.start('김하늘 상담'), second = works.start('안내문 써 줘'); await Promise.all([first.done, second.done])
+  const book = id => path.join(works.root, '../가리개/scopes', require('node:crypto').createHash('sha256').update(id).digest('hex'), 'book.json')
+  await works.say('main', '안녕'); let sent = 0, told; works.ask = async (work, prompt, options) => { sent++; options.onSend(); return '확인했습니다.' }
+  works.rename(first.work.id, '김하늘 상담'); await works.guard.close(); fs.writeFileSync(book(first.work.id), '\0'.repeat(200))
+  await works.say(first.work.id, '이어서'); assert.equal(sent, 0); assert.match(works.get(first.work.id).messages.at(-1).text, /"김하늘 상담" 일의 이름표 파일이 깨져[^]*멈췄습니다[^]*지우면/)
+  await assert.rejects(works.guard.mask('main', {texts: {text: '안녕'}, known: [first.work.id]}), error => /"김하늘 상담" 일의 이름표/.test(reason(error)) && !/김하늘/.test(error.message))
+  await works.say('main', '오늘 할 일'); assert.match(works.get('main').fail.text, /김하늘 상담/)
+  const answer = works.hub.answer; works.hub.answer = () => works.guard.mask('main', {texts: {text: '안녕'}, known: [first.work.id]}); const note = path.join(works.root, '앱.json'); await works.hub.open(note, 'main')
+  const {port, key} = JSON.parse(fs.readFileSync(note, 'utf8')); told = await (await fetch(`http://127.0.0.1:${port}`, {method: 'POST', body: JSON.stringify({key, do: 'past'})})).json()
+  assert.ok(told.error); assert.doesNotMatch(told.error, /김하늘/)
+  works.setDirection('행사', '짧게 쓴다'); await assert.rejects(works.remove([first.work.id]), /프로젝트 지침을 비/); assert.ok(works.works.has(first.work.id))
+  works.setDirection('행사', ''); await works.remove([first.work.id]); await works.say(second.work.id, '이어서'); assert.equal(second.work.state, 'done'); assert.equal(sent, 1)
+  works.hub.answer = answer; works.ask = async (work, prompt, options) => { options.onSend(); told = await works.hub.answer({do: 'app', what: '상태'}, 'main'); return '네.' }
+  await works.say('main', '왜 안 됐어?'); assert.match(told, /최근에 끝내지 못한 것\n/); assert.doesNotMatch(told, /이름표 파일/) // 실패한 까닭에 든 다른 일의 제목은 상태로도 주지 않는다
+})
 test('승인과 확정 사이 가리개가 꺼지면 보내지 않고 미확정 자료도 다음 말에 붙지 않는다', async t => {
   const works = setup(t), file = path.join(works.root, '입력.txt')
   fs.writeFileSync(file, '가상 자료')
@@ -441,7 +480,7 @@ test('새 명단을 적용할 때 기존 작업 원고와 등록 중인 양식�
   for (const file of files) assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /Aylin/)
 })
 
-test('명단에 있는 이름도 교사가 풀면 그 일에서는 그대로 간다', async t => { // 사용자 결정(12-20): 교사 자율, 가리지 않을 것을 가리지 않기 우선
+test('명단에 있는 이름도 교사가 풀면 그 일에서는 그대로 간다', async t => { // 무엇을 가릴지는 교사가 정한다
   const works = setup(t), file = path.join(works.root, '안내.txt')
   fs.writeFileSync(file, 'Aylin')
   await works.relist(() => works.school.keepWord('Aylin'))
@@ -749,12 +788,13 @@ test('확장은 말하는 동안에만 해당 일의 통로와 보호 여부를 
   line.session = 'first'
   const place = {port: 1234, key: 'work'}, file = path.join(root, 'first.guard')
   fs.writeFileSync(path.join(root, '앱.json'), JSON.stringify(place))
-  for (const protect of [true, false]) {
+  // 도구 없는 말(짚어 고치기)과 엔진에 시키는 명령(/compress)에서도 헤르메스가 첫머리를 만들며 통로를 찾는다
+  for (const tools of [true, false, null]) for (const protect of [true, false]) {
     line.request = async () => {
       assert.deepEqual(JSON.parse(fs.readFileSync(file)), protect ? place : false)
       return {}
     }
-    await line.say('확인', {protect})
+    await line.say('확인', {tools, protect})
     assert.equal(fs.existsSync(file), false)
   }
 })
@@ -812,7 +852,7 @@ test('끝내는 중에 다시 켜면 다 끝난 뒤 한 번 새로 켜고, 설�
     const app = {isPackaged: true, getPath: () => __dirname, requestSingleInstanceLock: () => true, whenReady: () => new Promise(() => {}),
       on(name, does) { on[name] = does }, relaunch: ({args}) => did.push(['켜기', ...args]), quit() { on['before-quit']({preventDefault() { did.push('막음') }}); on['will-quit']?.(); end() }}
     const electron = {app, ipcMain: {handle() {}, on() {}}, Notification: class { show() { did.push('알림') } }, BrowserWindow: class { constructor() { did.push('창') } }}
-    const modules = {electron, 'node:path': path, 'node:fs': {readFileSync: () => '{}'}, 'node:url': require('node:url'), './desk.cjs': {flush() {}, overlay: () => ({})}, './tool.cjs': {close: () => new Promise(resolve => { closed = resolve })}}
+    const modules = {electron, 'node:path': path, 'node:fs': {readFileSync: () => '{}'}, 'node:url': require('node:url'), './desk.cjs': {flush() {}, sweep() {}, overlay: () => ({})}, './tool.cjs': {close: () => new Promise(resolve => { closed = resolve })}, './web.cjs': {leave: async () => {}}}
     new Function('require', 'process', 'module', '__dirname', 'console', 'setTimeout', source + `
       works = {running: new Set(), stopAll: async () => {}, closeLines: async () => {}, hermes: {cancel() {}, leave: () => did.push('엔진 끄기 맡김'), stop: async () => did.push('엔진 꺼짐')}}`.replaceAll('did.', 'module.did.'))(
       name => modules[name] || {}, {versions: {electron: true}, argv: ['아테나.exe'], env: {}}, {did}, __dirname, {...console}, () => {})
@@ -827,6 +867,23 @@ test('끝내는 중에 다시 켜면 다 끝난 뒤 한 번 새로 켜고, 설�
   assert.deepEqual(await leave([], ['--quit'], []), ['알림', '엔진 끄기 맡김'])
 })
 
+// 교실 화면을 학생과 함께 볼 때가 있다. 어느 알림에도 일의 제목, 파일 이름, 물음, 답이 나오지 않는다.
+test('윈도 알림에는 일에 적힌 글이 하나도 나오지 않고, 누르면 그 일이 열린다', async () => {
+  const {EventEmitter} = require('node:events')
+  const source = fs.readFileSync(path.join(__dirname, '..', 'main.cjs'), 'utf8'), {planned} = await import('../plan.mjs')
+  const from = source.indexOf("works.on('end'"), part = source.slice(from, source.indexOf('session.defaultSession', from))
+  const works = Object.assign(new EventEmitter(), {running: new Set()}), shown = [], opened = []
+  class Notification extends EventEmitter { constructor(told) { super(); this.told = told } show() { shown.push(this) } }
+  new Function('works', 'desk', 'win', 'leaving', 'Notification', 'planned', 'show', 'caution', part)(works, {prefs: {notify: true}}, {isFocused: () => false}, false, Notification, planned, id => opened.push(id), () => {})
+  const name = '김민준', said = [{who: 'teacher', text: name, plan: true}, {who: 'agent', text: name, plan: true}]
+  const given = {title: `${name} 상담`, project: name, status: name, messages: said, documents: [{name: `${name}.hwpx`}], permits: [{command: name}], question: {text: name}, fail: {text: name}}
+  const all = [true, false].flatMap(protect => [['end', {state: 'done'}], ['end', {state: 'failed'}], ['end', {state: 'done', timed: 'weekly'}], ['held', {}], ['permit', {}], ['ask', {}]].map(([event, more], n) => [event, {...given, id: `${protect}${n}`, protect, ...more}]))
+  for (const [event, work] of all) works.emit(event, work)
+  assert.equal(shown.length, all.length)
+  for (const note of shown) { assert.doesNotMatch(JSON.stringify(note.told), /김민준/); assert.ok(note.told.title && note.told.body); note.emit('click') }
+  assert.deepEqual(opened, all.map(([, work]) => work.id))
+})
+
 test('보내기 대기 중에는 창 닫기와 끝내기를 확인하고, 거두거나 닫으면 다시 묻지 않는다', () => {
   const {EventEmitter} = require('node:events')
   const ipcMain = Object.assign(new EventEmitter(), {handle() {}}), questions = []
@@ -836,6 +893,7 @@ test('보내기 대기 중에는 창 닫기와 끝내기를 확인하고, 거두
     ipcRenderer: {send(name, n) { ipcMain.emit(name, {sender: win.webContents, senderFrame: {url: win.url}}, n) }},
     dialog: {showMessageBoxSync(...args) { questions.push(args.at(-1)); return answer }},
     app: {isPackaged: true, getPath: () => __dirname, requestSingleInstanceLock: () => true, on() {}, whenReady: () => new Promise(() => {})},
+    screen: {getPrimaryDisplay: () => ({workAreaSize: {width: 1366, height: 728}})},
     BrowserWindow: class extends EventEmitter {
       webContents = Object.assign(new EventEmitter(), {setWindowOpenHandler() {}})
       loadURL(url) { win = this; this.url = url }
@@ -845,11 +903,11 @@ test('보내기 대기 중에는 창 닫기와 끝내기를 확인하고, 거두
   }
   // 실제 창이나 엔진, 사용자 폴더 없이 preload와 메인 사이 알림과 닫기 이벤트를 잇는다.
   const modules = {electron, 'node:fs': {readFileSync: () => '{}', writeFileSync() {}}, 'node:path': path, 'node:url': require('node:url'),
-    './desk.cjs': {leaves: () => false, dress() {}, flush() {}, overlay: () => ({color: '#fcfbf8', symbolColor: '#1c1b19', height: 47})}, './tool.cjs': {close() {}}}
+    './desk.cjs': {leaves: () => false, sending: () => false, dress() {}, flush() {}, overlay: () => ({color: '#fcfbf8', symbolColor: '#1c1b19', height: 47})}, './tool.cjs': {close() {}}, './aside.cjs': {was: () => null, close() {}}, './web.cjs': {place() {}}}
   const source = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
   new Function('require', source('preload.cjs'))(() => electron)
   const sureQuit = new Function('require', 'process', 'module', '__dirname', 'console', 'setTimeout', source('main.cjs') +
-    '\nworks = {running: new Set(), prepare() {}, uncheck() {}, hermes: {cancel() {}}}; open(); return sureQuit')(
+    '\nworks = {running: new Set(), list: () => [], wake() {}, prepare() {}, uncheck() {}, hermes: {cancel() {}}}; open(); return sureQuit')(
     name => modules[name] || {}, {versions: {electron: true}, argv: [], env: {}}, {}, __dirname, {...console}, () => {})
   const blocked = () => {
     let stopped = false
@@ -923,4 +981,69 @@ test('지금 전하는 말을 살피는 사이 도구가 새 값을 알게 되�
   await works.start('확인').done
   assert.equal(error?.wait, true)
   assert.deepEqual(steered, [])
+})
+
+test('이름을 가리는 중에 멈추면 바로 풀리고, 다음 말은 앞의 계산을 기다리지 않으며, 다른 일이 가리는 중이면 그것은 끊지 않는다', async t => {
+  // "느린 자료"가 든 글이면 1분, "긴 자료"가 든 글이면 3초 걸리는 가리개
+  const slow = `import sys, time; sys.path.insert(0, ${JSON.stringify(ENGINE)}); import guard, privacy; real = privacy._send
+def send(book, ask, texts, *rest, **more):
+    said = ' '.join(texts.values()); time.sleep(60 if '느린 자료' in said else 3 if '긴 자료' in said else 0); return real(book, ask, texts, *rest, **more)
+privacy._send = send; guard.main()`
+  const works = setup(t, data => [PYTHON, '-B', '-c', slow, '--home', path.join(data, '가리개'), '--athena-root', path.join(data, 'works')]), sent = []
+  works.ask = async (_, prompt, options) => { sent.push(prompt); options.onSend(); return '확인했습니다.' }
+  const home = path.join(works.root, '..', '가리개'), rooms = () => fs.readdirSync(home).filter(name => name.startsWith('draft-')).length
+  const masking = async (n = 1) => { while (!fs.existsSync(home) || rooms() < n) await new Promise(r => setTimeout(r, 20)) }
+  const {work, done} = works.start('느린 자료 010-0000-0027'); await masking()
+  let began = Date.now(); works.stop(work.id); await done
+  assert.ok(Date.now() - began < 5000, `${Date.now() - began}ms`)
+  assert.deepEqual([work.state, sent.length, works.running.size], ['stopped', 0, 0])
+  work.messages = work.messages.filter(m => m.who !== 'teacher') // 지난 대화로 딸려 가면 또 느리다
+  began = Date.now(); await works.say(work.id, '전화 010-0000-0028', null, [], {checked: true})
+  assert.ok(Date.now() - began < 20000, `${Date.now() - began}ms`)
+  assert.equal(work.state, 'done', work.messages.at(-1).text)
+  assert.match(sent[0], /전화 \[전화\d+\]/); assert.doesNotMatch(sent[0], /010-/)
+  assert.equal((await works.guard.restore(work.id, {text: sent[0].match(/\[전화\d+\]/)[0]})).texts.text, '010-0000-0028')
+  assert.equal(rooms(), 0) // 끊긴 계산의 임시 자리에는 실제 이름이 있다
+  // 함께 가리던 다른 일은 끝까지 간다
+  const other = works.start('긴 자료 010-0000-0029'); await masking()
+  const again = works.start('느린 자료'); await masking(2)
+  began = Date.now(); works.stop(again.work.id); await again.done; await other.done
+  assert.ok(Date.now() - began < 20000, `${Date.now() - began}ms`)
+  assert.deepEqual([again.work.state, other.work.state], ['stopped', 'done'], other.work.messages.at(-1).text)
+})
+
+test('가린 사본을 살피는 중에 멈추면, 놓다 만 사본을 AI가 만든 결과로 거두지 않는다', async t => {
+  // 멈춤 파일이 있는 동안 파일 살피기가 1분 걸리는 가리개
+  const slow = `import os, sys, time; sys.path.insert(0, ${JSON.stringify(ENGINE)}); import guard; real = guard.Guard.check
+def check(self, scope, p):
+    if p.get('files') and os.path.exists(os.path.join(self.home, '느림')): time.sleep(60)
+    return real(self, scope, p)
+guard.Guard.check = check; guard.main()`
+  const works = setup(t, data => [PYTHON, '-B', '-c', slow, '--home', path.join(data, '가리개'), '--athena-root', path.join(data, 'works')])
+  const flag = path.join(works.root, '..', '가리개', '느림')
+  works.ask = async (work, prompt, options) => { options.onSend(); fs.writeFileSync(works.desk(work, '결과', '안내.txt'), '전화 010-0000-0027'); return '만들었습니다.' }
+  const {work, done} = works.start('안내문 만들어 줘'); await done
+  assert.deepEqual(work.documents.map(d => [d.name, d.versions.length]), [['안내.txt', 1]])
+  works.ask = async (_, prompt, options) => { options.onSend(); return '확인했습니다.' }
+  await works.relist(() => works.school.keepWord('은빛마을')); fs.writeFileSync(flag, '') // 놓은 문서를 새 명단으로 다시 놓는다
+  const file = works.desk(work, '결과', '안내.txt'), old = fs.statSync(file).ino
+  const again = works.say(work.id, '이어서 해 줘', null, [], {checked: true})
+  while (!fs.existsSync(file) || fs.statSync(file).ino === old || !/\[전화/.test(fs.readFileSync(file, 'utf8'))) await new Promise(r => setTimeout(r, 20))
+  await new Promise(r => setTimeout(r, 500)); works.stop(work.id); await again
+  assert.equal(work.state, 'stopped')
+  assert.deepEqual(work.documents.map(d => [d.name, d.versions.length]), [['안내.txt', 1]])
+  fs.rmSync(flag); await works.say(work.id, '다시', null, [], {checked: true})
+  assert.equal(work.state, 'done', work.messages.at(-1).text); assert.match(fs.readFileSync(file, 'utf8'), /^전화 \[전화\d+\]$/)
+})
+
+test('일의 양식을 다시 가리는 중에 가리개가 꺼지면 그 양식을 치우지 않고 두었다가 다음에 가린다', async t => {
+  const works = setup(t), {work, done} = works.start('준비'); await done
+  const folder = works.desk(work), kit = path.join(folder, '학교양식', '시험지'), park = works.folder(work, '치운 양식'), {guard} = works
+  fs.mkdirSync(kit, {recursive: true}); fs.writeFileSync(path.join(kit, '메모.md'), '은빛마을 안내'); works.hide(work.id, '은빛마을')
+  await guard.mask(work.id, {texts: {text: '은빛마을'}, hide: ['은빛마을']})
+  const {reapply} = guard; guard.reapply = (...args) => { const got = reapply.apply(guard, args); setTimeout(() => guard.quit(work.id), 0); return got }
+  await assert.rejects(works.school.remask(folder, work.id, park)); guard.reapply = reapply
+  assert.deepEqual([fs.existsSync(kit), fs.existsSync(park)], [true, false])
+  assert.deepEqual(await works.school.remask(folder, work.id, park), [])
+  assert.doesNotMatch(fs.readFileSync(path.join(kit, '메모.md'), 'utf8'), /은빛마을/)
 })

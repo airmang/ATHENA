@@ -6,81 +6,93 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; media-src blob:; font-src 'self' data:; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <title>아테나</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="files.css">
+<link rel="stylesheet" href="inbox.css">
 </head>
 <body>
+<nav id="rail" aria-label="메뉴">
+  <button id="new" type="button" title="새 일 시작 (Ctrl+N)">새 일</button>
+  <button id="today" type="button" title="이번 주 시간표와 학교 일정, 챙길 것">오늘</button>
+  <button id="browse" type="button" title="고른 폴더와 아테나가 만든 문서를 훑고 일에 넣습니다">파일</button>
+  <button id="main" type="button" title="메인 대화로 가기">대화</button>
+  <button id="seekall" type="button" title="일, 문서, 메뉴 찾기 (Ctrl+K)">찾기</button>
+  <button type="button" data-side="waits" aria-live="polite" title="선생님을 기다리는 것" hidden></button>
+  <button id="foldmenu" type="button" popovertarget="menu" title="에이전트, 스킬, 맡은 일, 시간표처럼 학교 업무와 자료를 엽니다">업무</button>
+  <button type="button" data-side="privacy" title="개인정보 보호"></button>
+  <button id="prefs" type="button" title="Ctrl+,">설정</button>
+  <div id="menu" popover aria-label="학교 업무와 자료"><button id="agents" type="button" title="맡길 일과 말투를 정한 에이전트를 두고 따로 대화하거나 시킵니다">에이전트</button><button id="skills" type="button" title="학교 일에 맞춰 미리 익혀 둔 방법을 보고 바로 맡깁니다">스킬</button><button id="term" type="button" title="업무분장과 이번 학기에 맡은 일, 마감을 한곳에서 봅니다">맡은 일</button><button id="later" type="button" title="예약한 시간이 되면 적어 둔 일을 맡아 합니다">예약한 일</button><button id="clock" type="button" title="컴시간알리미가 이 PC에 받아 둔 시간표">시간표</button><button id="year" type="button" title="나이스에 올라온 우리 학교 일정">학사일정</button><button id="made" type="button" title="여러 일에서 만든 문서를 한곳에서 봅니다">만든 문서</button><button id="shelf" type="button" title="한 번 넣어 두면 여러 일에 씁니다">학교 양식</button><button id="names" type="button" title="넣어 둔 이름은 보호를 켠 일에서 늘 가려 보냅니다">학생 명단</button><button id="learned" type="button" title="보고 고치거나 끄고 지울 수 있습니다">배운 것</button><button id="mine" type="button" title="대화로 만든 화면 도구를 열어 씁니다">내 도구</button></div>
+</nav>
 <aside id="side" aria-label="목록">
   <header><button id="logo" type="button" aria-label="아테나, 메인 대화로 가기" title="메인 대화로 가기"><span class="athena-emblem" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><g id="emblem"><path d="M9.46 22.83C7.83 22.41 7.77 20.13 9.37 19.12C10.29 18.53 10.54 18.36 10.83 18.07C11.37 17.53 11.63 16.99 11.67 16.30C11.69 15.93 11.69 15.91 11.89 15.61L12.10 15.29L12.18 15.40C12.35 15.62 12.50 16.12 12.54 16.64C12.63 17.83 12.06 18.84 10.83 19.68C9.63 20.49 9.27 21.20 9.63 22.01C9.74 22.25 10.21 22.58 10.43 22.58C10.55 22.58 10.51 22.66 10.35 22.74C10.15 22.83 9.67 22.88 9.46 22.83ZM7.38 21.97C6.41 21.26 6.21 19.76 6.94 18.70C7.18 18.34 7.47 18.09 8.12 17.66L8.72 17.27L9.10 17.22C9.71 17.14 10.27 16.94 10.78 16.64C11.02 16.50 11.04 16.52 10.93 16.82C10.69 17.46 10.33 17.81 9.12 18.55C7.60 19.48 7.16 20.48 7.61 22.02C7.64 22.14 7.60 22.13 7.38 21.97ZM15.76 19.73C15.08 19.05 14.27 17.78 14.17 17.24L14.14 17.08L14.41 17.32C15.03 17.85 15.50 18.10 16.52 18.42C17.07 18.60 17.94 18.76 18.35 18.76C18.54 18.76 18.57 18.77 18.53 18.81C18.48 18.87 17.94 18.88 16.99 18.84L16.46 18.82L16.34 18.94C16.22 19.06 16.02 19.58 16.02 19.79C16.02 19.92 15.93 19.90 15.76 19.73ZM4.05 19.42C4.85 17.92 4.85 16.56 4.04 13.69C3.64 12.26 3.52 11.54 3.52 10.41C3.53 6.55 5.58 3.30 9.12 1.56C9.93 1.15 10.94 0.83 11.80 0.68C12.90 0.49 14.40 0.49 15.42 0.68C16.83 0.93 18.28 1.50 19.41 2.23C19.83 2.49 19.83 2.52 19.44 2.65C18.70 2.90 18.13 3.29 17.49 3.95C16.99 4.47 17.08 4.44 16.61 4.23C11.15 1.68 4.86 6.63 6.15 12.46C6.28 13.07 6.28 13.06 6.22 13.26C6.06 13.76 6.05 13.88 6.06 14.85C6.08 17.00 5.81 18.01 4.98 18.88C4.68 19.19 3.94 19.62 4.05 19.42ZM8.32 16.58C8.30 16.55 8.34 16.46 8.41 16.36C9.03 15.50 9.18 14.45 8.79 13.77C5.87 8.74 11.78 3.33 16.62 6.59C17.03 6.87 17.03 6.84 16.52 7.18C16.29 7.34 15.75 7.71 15.32 8.01C14.88 8.31 14.24 8.75 13.89 8.99C13.54 9.23 13.23 9.45 13.19 9.47C13.02 9.63 12.92 9.65 12.70 9.57C10.91 8.94 9.63 11.60 11.30 12.50C11.47 12.59 11.47 12.59 11.36 12.90C11.17 13.41 11.23 13.98 11.53 14.60L11.65 14.86L11.46 15.15C10.86 16.05 9.94 16.55 8.79 16.60C8.47 16.62 8.34 16.61 8.32 16.58ZM19.28 15.51C19.05 15.47 18.95 15.21 19.15 15.17C19.21 15.16 19.32 15.14 19.38 15.12L19.50 15.10L19.37 15.18C19.30 15.22 19.24 15.28 19.24 15.31C19.24 15.34 19.29 15.34 19.37 15.33C19.44 15.31 19.59 15.29 19.71 15.28C19.82 15.26 19.92 15.24 19.92 15.23C19.92 15.16 19.81 15.10 19.66 15.10C19.53 15.10 19.51 15.09 19.57 15.06C19.69 14.99 20.44 15.05 20.44 15.13C20.44 15.21 20.22 15.33 19.96 15.38C19.83 15.41 19.66 15.45 19.58 15.48C19.51 15.52 19.43 15.54 19.41 15.54C19.40 15.53 19.34 15.52 19.28 15.51ZM12.74 13.69C12.60 13.66 12.35 13.64 12.18 13.64L11.86 13.65L11.87 13.41C11.88 12.80 12.33 12.60 13.26 12.80C13.56 12.87 13.78 12.89 14.20 12.89C14.78 12.90 14.79 12.90 14.67 13.09C14.32 13.66 13.59 13.89 12.74 13.69ZM6.81 12.43C6.54 11.57 6.63 9.97 7.00 8.84C7.58 7.10 9.37 5.19 10.87 4.75C10.91 4.74 11.05 4.69 11.18 4.64C12.77 4.05 14.95 4.15 16.39 4.88C16.65 5.01 16.66 5.07 16.50 5.31C16.46 5.37 16.41 5.46 16.38 5.52C16.32 5.64 16.26 5.66 16.20 5.60C16.18 5.58 16.03 5.52 15.88 5.46C13.26 4.43 10.43 5.13 8.70 7.24C7.68 8.48 7.18 10.22 7.40 11.68C7.44 11.89 7.46 12.07 7.46 12.09C7.47 12.16 6.83 12.50 6.81 12.43ZM13.84 12.32C13.43 12.26 13.45 12.23 14.17 11.88C15.23 11.36 16.02 11.06 16.02 11.18C16.02 11.82 14.80 12.46 13.84 12.32ZM11.82 12.08C10.95 11.74 10.95 10.50 11.82 10.17C12.16 10.04 12.43 10.08 12.74 10.29C12.95 10.44 12.92 10.44 13.21 10.23C13.34 10.14 13.72 9.88 14.05 9.65C14.38 9.42 14.91 9.06 15.22 8.84C15.54 8.62 16.05 8.27 16.36 8.06C16.66 7.85 17.09 7.55 17.31 7.40C18.36 6.67 18.49 6.58 18.53 6.61C18.55 6.63 18.67 6.91 18.80 7.22C18.94 7.54 19.07 7.86 19.10 7.92C19.13 7.99 19.21 8.18 19.28 8.36C19.35 8.53 19.44 8.75 19.48 8.84C19.85 9.65 19.86 9.63 19.30 9.67C17.53 9.81 14.26 10.94 12.88 11.89C12.49 12.16 12.17 12.21 11.82 12.08Z" fill="#dca548" fill-rule="evenodd"/><path d="M15.78 23.46C15.04 23.37 14.39 23.10 13.27 22.43C12.01 21.67 10.99 21.20 10.42 21.12C10.12 21.08 10.33 20.80 11.04 20.29C12.00 19.60 12.36 19.25 12.69 18.69C13.19 17.86 13.31 16.93 13.05 15.93C13.03 15.82 13.03 15.82 13.20 15.82C13.47 15.82 13.67 15.61 13.67 15.34L13.67 15.26L13.56 15.34C13.28 15.55 12.98 15.47 12.68 15.09C12.57 14.95 12.44 14.80 12.38 14.75C12.27 14.64 12.04 14.32 12.04 14.26C12.04 14.21 12.51 14.22 12.85 14.29C14.08 14.52 15.09 13.96 15.41 12.85C15.47 12.63 15.50 12.59 15.67 12.47C16.12 12.17 16.54 11.60 16.68 11.09L16.76 10.84L17.07 10.75C17.66 10.57 18.25 10.44 19.05 10.31L19.20 10.29L19.30 10.62C19.41 10.98 19.53 11.59 19.59 12.14C19.64 12.50 19.75 12.84 20.32 14.31C20.43 14.59 20.52 14.87 20.52 14.92C20.52 15.05 20.47 15.16 20.44 15.11C20.40 15.04 19.62 15.01 19.56 15.07C19.53 15.10 19.46 15.13 19.40 15.13C19.14 15.15 19.04 15.19 19.04 15.28C19.04 15.46 19.33 15.58 19.55 15.50C19.65 15.46 19.65 15.46 19.59 15.53C19.51 15.62 19.50 15.77 19.56 15.97L19.59 16.10L19.40 16.10C19.27 16.10 19.17 16.13 19.07 16.20C18.83 16.36 18.75 16.39 18.57 16.42C18.42 16.43 18.39 16.45 18.36 16.55C18.30 16.71 18.32 16.71 18.75 16.64C19.26 16.56 19.40 16.62 19.40 16.90C19.40 17.04 19.38 17.07 19.26 17.14C19.03 17.27 18.98 17.41 19.07 17.66C19.23 18.13 19.01 18.74 18.67 18.77C18.25 18.81 17.19 18.64 16.52 18.42C15.50 18.10 15.03 17.85 14.41 17.32L14.14 17.08L14.17 17.24C14.28 17.83 15.65 19.88 15.94 19.88C16.00 19.88 15.98 20.01 15.81 20.70C15.69 21.21 15.65 21.45 15.64 21.71L15.64 22.05L15.98 22.51C16.37 23.02 16.63 23.42 16.60 23.45C16.56 23.49 16.07 23.49 15.78 23.46ZM18.44 13.32C18.44 13.28 18.45 13.18 18.48 13.09C18.50 13.01 18.53 12.88 18.53 12.81C18.53 12.69 18.54 12.67 18.68 12.63C19.00 12.54 19.27 12.14 19.18 11.89C18.98 11.32 17.15 11.61 16.57 12.30C16.51 12.38 16.49 12.38 17.02 12.20C17.82 11.93 18.28 11.91 18.48 12.14C18.59 12.28 18.59 12.32 18.46 12.32C18.19 12.32 17.78 12.47 17.32 12.75C16.98 12.94 16.98 12.99 17.28 12.99C17.36 12.99 17.49 13.03 17.58 13.08C17.71 13.15 18.36 13.38 18.44 13.39C18.45 13.39 18.45 13.36 18.44 13.32Z" fill="#fcfbf8" fill-rule="evenodd"/></g></svg></span><span class="brand-text"><span class="brand-name">아테나</span><span class="brand-sub">ATHENA</span></span></button><button id="close" type="button">접기</button></header>
   <section id="history" aria-label="대화와 프로젝트">
-    <button id="new" type="button" title="Ctrl+N">새 일 시작</button>
-    <button type="button" data-side="waits" aria-live="polite" hidden></button>
-    <button id="today" type="button" title="이번 주 시간표와 학교 일정, 챙길 것">오늘</button>
-    <button id="main" type="button">메인 대화</button>
-    <input id="find" type="search" aria-label="일, 문서, 메뉴 찾기" placeholder="일, 문서, 메뉴 찾기" title="Ctrl+K">
+    <input id="find" type="search" aria-label="일, 문서, 메뉴 찾기" placeholder="일, 문서, 메뉴 찾기 (Ctrl+K)">
     <div id="works"></div>
     <button id="addproject" type="button" title="관련된 일을 한데 묶어 둡니다">+ 새 프로젝트</button>
-    <div id="drop" hidden><button type="button"></button><button type="button"></button></div>
-    <h3>내 페이지</h3>
+    <h3 class="paged-head">내 페이지<button id="addpage" type="button" title="기본 메뉴나 내 도구를 여기에 붙여 두고 바로 엽니다">+ 페이지 붙이기</button></h3>
     <div id="mypages"></div>
-    <button id="addpage" type="button" title="기본 메뉴나 내 도구를 여기에 붙여 두고 바로 엽니다">+ 페이지 붙이기</button>
-    <h3><button id="foldmenu" type="button" aria-expanded="true" aria-controls="menu">학교 업무와 자료</button></h3>
-    <div id="menu"><button id="skills" type="button" title="학교 일에 맞춰 미리 익혀 둔 방법을 보고 바로 맡깁니다">스킬</button><button id="term" type="button" title="업무분장과 이번 학기에 맡은 일, 마감을 한곳에서 봅니다">맡은 일</button><button id="later" type="button" title="예약한 시간이 되면 적어 둔 일을 맡아 합니다">예약한 일</button><button id="clock" type="button" title="컴시간알리미가 이 PC에 받아 둔 시간표">시간표</button><button id="year" type="button" title="나이스에 올라온 우리 학교 일정">학사일정</button><button id="made" type="button" title="여러 일에서 만든 문서를 한곳에서 봅니다">만든 문서</button><button id="shelf" type="button" title="한 번 넣어 두면 여러 일에 씁니다">학교 양식</button><button id="names" type="button" title="넣어 둔 이름은 보호를 켠 일에서 늘 가려 보냅니다">학생 명단</button><button id="learned" type="button" title="보고 고치거나 끄고 지울 수 있습니다">배운 것</button><button id="mine" type="button" title="대화로 만든 화면 도구를 열어 씁니다">내 도구</button></div>
-    <footer><button type="button" data-side="privacy"></button><button id="prefs" type="button" title="Ctrl+,">설정</button></footer></section>
+  </section>
   <section id="waits"><h2>선생님을 기다리는 것</h2><div></div></section>
   <section id="privacy"><h2>개인정보 보호</h2>
     <label><b></b><span><input type="checkbox" id="protect" checked> 켜기</span></label>
     <p>켜면 이름, 연락처, 학번을 가려서 보내고 받은 결과에는 실명을 다시 채웁니다. 가리는 일과 채우는 일 모두 이 PC에서 합니다.</p>
-    <p>끄면 이름과 연락처를 가리지 않고 그대로 보냅니다. 멈추지 않습니다.</p>
-    <div id="fixed"><p>이미 맡긴 일에서는 이 설정을 바꿀 수 없습니다.</p><button id="bare" type="button">보호를 끄고 새 일 열기</button></div>
+    <p>끄면 이름과 연락처를 가리지 않고 그대로 보냅니다. 직접 여는 새 일은 처음에 켜져 있습니다. 끈 메인 대화가 새로 시킨 일은 꺼진 채 열립니다. 끈 일에서는 입력칸 아래에서 작업 폴더를 골라 원본을 바로 고치게 할 수 있습니다.</p>
+    <p class="leaky" hidden></p>
+    <div id="fixed"><p role="status"></p><button id="bare" type="button">보호를 끄고 새 일 열기</button></div>
     <div id="pairs"></div>
+    <button id="hidemore" type="button" class="link">늘 가릴 이름과 별명 넣기</button>
     <h3>AI에 보낸 내용</h3><div id="sends"></div>
     <p class="miss">자동으로 찾기 때문에 놓치는 것이 있을 수 있습니다. 보낸 내용은 언제든 여기서 볼 수 있습니다.</p></section>
 </aside>
 <hr class="grip" data-grip="side" tabindex="0" aria-orientation="vertical" aria-label="목록 넓이" title="끌어서 넓이를 바꿉니다. 두 번 누르면 처음 넓이로 돌아갑니다">
 <header id="top">
   <button type="button" data-side="history" title="대화와 프로젝트 목록"></button>
-  <button id="anew" type="button" title="Ctrl+N" hidden>새 일 시작</button>
-  <div class="crew"><button id="athena" class="face" type="button" aria-label="메인 대화로 가기" title="메인 대화로 가기"><span class="look" hidden></span><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="#emblem"/></svg></button><b id="called" hidden></b><button id="peek" type="button" aria-expanded="false" aria-controls="plan" title="지금 하는 일 펼치기"><span id="doing" role="status"></span></button><div id="plan" hidden></div></div>
-  <div id="seats" aria-label="일하는 담당" hidden></div>
+  <div class="crew"><button id="athena" class="face" type="button" aria-label="메인 대화로 가기" title="메인 대화로 가기"><span class="look" hidden></span><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="#emblem"/></svg></button><b id="called">아테나</b><button id="peek" type="button" aria-expanded="false" aria-controls="plan" title="지금 하는 일 펼치기"><span id="doing" role="status"></span></button><div id="plan" hidden></div></div>
+  <div id="seats" role="group" aria-label="일하는 에이전트" hidden></div>
   <div id="status" hidden><button id="stop" type="button">멈추기</button></div>
-  <button id="seeker" type="button" aria-expanded="false" title="Ctrl+F">찾기</button>
+  <button id="seeker" type="button" aria-expanded="false" title="보고 있는 대화와 문서에서 찾습니다 (Ctrl+F)">대화에서 찾기</button>
+  <button id="beside" type="button" title="이 일의 대화와 문서를 옆 창에 띄워 두고 다른 일을 합니다">옆 창에 띄우기</button>
+  <div id="kits" role="group" aria-label="대화 옆에 열기"><button type="button" data-kit="__mine__" title="대화 옆에서 웹 사이트를 봅니다">브라우저</button><button type="button" data-kit="__files__" title="대화 옆에서 폴더를 훑고 파일을 넣습니다">파일</button><button type="button" data-kit="__term__" title="대화 옆에서 이 PC의 명령 창을 씁니다">터미널</button><button type="button" class="shut" aria-label="옆 칸 닫기" title="옆 칸 닫기">×</button></div>
 </header>
 <main id="connect" hidden><h1></h1><p></p><div></div></main>
 <main id="work">
   <section id="pageview" aria-label="페이지" hidden></section>
-  <section id="board" aria-label="오늘" hidden><header><p></p><h1 tabindex="-1"></h1><p class="more"></p></header><div class="week"></div><div class="aside"></div></section>
+  <section id="board" aria-label="오늘" hidden><header><p></p><h1 tabindex="-1"></h1><p class="more"></p></header><div class="week"></div><div class="aside"></div><section class="wrapup" aria-label="퇴근 전 정리" hidden></section></section>
   <section id="talk" aria-label="대화">
     <header><h1 id="title">새 일</h1><p id="project"></p><div id="talktabs" role="tablist" aria-label="보기 전환" hidden><button type="button" role="tab" data-tab="check" aria-selected="true">확인할 것</button><button type="button" role="tab" data-tab="chat" aria-selected="false">대화</button></div></header>
     <div id="first" hidden><p></p><small></small><nav id="hints" aria-label="맡기는 말의 예"></nav><nav id="nudge" hidden></nav><div></div></div>
-    <div id="seek" role="search" hidden><input id="seekword" type="search" aria-label="대화와 열어 둔 문서에서 찾기" placeholder="대화와 문서에서 찾기"><span role="status"></span><button type="button" disabled>이전</button><button type="button" disabled>다음</button><button type="button">닫기</button></div>
+    <div id="seek" role="search" hidden><input id="seekword" type="search" aria-label="대화와 열어 둔 문서에서 찾기" placeholder="찾기"><span role="status"></span><button type="button" disabled>이전</button><button type="button" disabled>다음</button><button type="button">닫기</button></div>
     <div id="messages" role="log" aria-live="polite"></div>
+    <div id="asks" hidden></div>
     <div id="summary" hidden></div>
     <details id="changes" hidden></details>
   </section>
   <form id="form">
     <button id="newer" type="button" hidden>새 답 ↓</button>
-    <p id="waiting" hidden>한글에서 저장 중이거나 아직 읽을 수 없는 새 내용이 있습니다. 읽을 수 있게 되면 새 버전으로 가져옵니다.</p>
-    <div id="redo" hidden><span>이 말부터 다시 합니다. 보내면 뒤에 나눈 말은 지워지고, 만든 문서와 넣은 자료는 남습니다.</span><button type="button" aria-label="새 말로 보내기" title="지우지 않고 새 말로 보내기">×</button></div>
+    <p id="waiting" hidden>다른 프로그램에서 저장 중이거나 아직 읽을 수 없는 새 내용이 있습니다. 읽을 수 있게 되면 새 버전으로 가져옵니다.</p>
+    <div id="redo" hidden><span>이 말부터 다시 합니다. 보내면 뒤에 나눈 말은 지워지고, 만든 문서와 넣은 자료는 남습니다.</span><label hidden><input id="rewind" type="checkbox"> </label><button type="button" aria-label="새 말로 보내기" title="지우지 않고 새 말로 보내기">×</button></div>
     <div id="spot" hidden><span></span><small></small><button type="button" aria-label="선택 해제">×</button><div class="spot-acts" role="group" aria-label="선택한 자리 바로 고치기" hidden></div></div>
     <p id="caution" hidden>개인정보 보호가 꺼져 있습니다. 이름과 연락처를 가리지 않고 그대로 보냅니다.</p>
+    <p class="leaky" hidden></p>
     <p id="lost" hidden>AI 연결이 끊겼습니다. 다시 연결하면 이어서 보낼 수 있습니다.<button type="button">다시 연결하기</button></p>
+    <p id="answering" role="status" hidden></p>
     <div id="awaiting" role="status" hidden></div>
-    <div class="say"><div id="files"></div><span id="typing">
+    <div class="say"><div id="picks" role="listbox" hidden></div><div id="files"></div><span id="typing">
       <span id="under" aria-hidden="true"></span>
       <textarea id="input" rows="1" aria-label="할 말"></textarea>
       <button id="word" type="button" hidden></button>
-    </span><div><span class="start"><button type="button" id="attach">자료 넣기</button><button type="button" id="ask" aria-pressed="false" title="켜면 이미 있는 문서를 고칠 때 선생님 파일을 바로 바꾸지 않고 바뀔 곳을 먼저 보여 드립니다. 새 문서 만들기와 예약한 일은 묻지 않습니다.">편집 전 확인</button><button type="button" id="shelfpick" aria-haspopup="true" aria-expanded="false" aria-controls="shelfmenu" hidden></button><div id="shelfmenu" role="group" aria-label="이번 일에 함께 볼 학교 양식과 자료" hidden></div></span><span class="end"><button type="button" id="brain" aria-haspopup="menu" aria-expanded="false" aria-controls="brains" hidden></button><div id="brains" role="menu" aria-label="AI와 모델" hidden></div><button id="asking" type="button" aria-live="polite" title="이름인지 확실하지 않은 말입니다. 확인하지 않고 보내셔도 됩니다" hidden></button><button id="send" disabled>보내기</button></span></div></div>
+    </span><div><span class="start"><button type="button" id="put" aria-haspopup="true" aria-expanded="false" aria-controls="puts" title="자료나 폴더를 넣고, AI가 일할 폴더를 고릅니다">넣기</button><div id="puts" role="group" aria-label="넣기"><button type="button" id="attach">자료 넣기</button><button type="button" id="attachfolder" title="폴더를 고르면 하위 폴더의 파일까지 한꺼번에 넣습니다">폴더 넣기</button><button type="button" id="shelfpick" aria-expanded="false" aria-controls="shelfmenu" hidden></button><button type="button" id="folderpick" aria-expanded="false" aria-controls="foldermenu" hidden></button></div><button type="button" id="ask" aria-haspopup="menu" aria-expanded="false" aria-controls="ways" title="진행 방식 고르기"></button><div id="ways" role="menu" aria-label="진행 방식" hidden></div><button type="button" id="shield" title="이 대화의 개인정보 보호. 누르면 켜고 끄는 곳을 엽니다"></button><button type="button" id="permission" aria-haspopup="menu" aria-expanded="false" aria-controls="permissions" title="이 일에서 AI가 PC 명령을 하기 전에 언제 물을지 고르기" hidden></button><div id="permissions" role="menu" aria-label="PC 명령 허락" hidden></div><div id="shelfmenu" role="group" aria-label="이번 일에 함께 볼 학교 양식과 자료" hidden></div><div id="foldermenu" role="group" aria-label="작업 폴더" hidden></div></span><span class="end"><button type="button" id="brain" aria-haspopup="menu" aria-expanded="false" aria-controls="brains" hidden></button><div id="brains" role="menu" aria-label="AI와 모델" hidden></div><button id="asking" type="button" aria-live="polite" title="이름인지 확실하지 않은 말입니다. 확인하지 않고 보내셔도 됩니다" hidden></button><button id="send" disabled>보내기</button></span></div></div>
   </form>
   <section id="paper" aria-label="문서">
     <header id="bar">
-      <div id="tabs" role="tablist"></div>
+      <div id="tabs" role="tablist" aria-label="문서"></div>
       <span id="size" role="group" aria-label="미리보기 크기"><button type="button" aria-label="작게" title="작게 (Ctrl+휠)">−</button><button type="button" title="창에 맞추기">맞춤</button><button type="button" aria-label="크게" title="크게 (Ctrl+휠)">+</button></span>
       <button id="checked" type="button" title="문서끼리 날짜, 인원, 금액이 맞는지 이 PC에서 맞춰 본 결과입니다. 누르면 확인할 곳으로 이동합니다" hidden></button>
-      <button id="versus" type="button" aria-pressed="false" aria-label="이전 버전과 견주기" title="이전 버전과 이 버전을 나란히 놓고 바뀐 곳을 봅니다" hidden>견주기</button>
+      <button id="versus" type="button" aria-pressed="false" title="이전 버전과 이 버전을 나란히 놓고 바뀐 곳을 봅니다" hidden>이전과 비교</button>
       <button id="versions" type="button" title="목록에서 버전 고르기"></button>
       <button id="restore" type="button" hidden>이 버전으로 되돌리기</button>
       <button id="open" type="button">한글에서 열기</button>
       <button id="saveas" type="button">다른 곳에 저장</button>
-      <button id="savebundle" type="button" title="이 일의 최신 문서를 한 폴더에 모두 저장합니다" hidden>묶음 저장</button>
+      <button id="savebundle" type="button" title="이 일의 최신 문서를 한 폴더에 모두 저장합니다" hidden>모두 저장</button>
       <button id="fillroster" type="button" title="문서의 [명단:이름] 같은 자리를 넣어 둔 학생 명단으로 채운 새 버전을 만듭니다" hidden>명단으로 채우기</button>
       <button id="where" type="button">폴더에서 보기</button>
       <button id="copyto" type="button" hidden></button>
@@ -90,15 +102,20 @@
     <div id="sides" hidden></div>
     <div id="pages"><iframe id="before" sandbox="allow-same-origin" title="이전 버전 미리보기" hidden></iframe><iframe id="page" sandbox="allow-same-origin" title="문서 미리보기" hidden></iframe></div>
     <div id="media" hidden></div>
-    <div id="toolbox" hidden><header><span></span><button id="toolwork" type="button" title="이 도구를 만든 일로 가서 말로 고칩니다" hidden>만든 일에서 고치기</button><button id="toolagain" type="button" title="도구가 멈췄거나 처음부터 다시 보고 싶을 때">다시 띄우기</button></header><p id="toolwarn" role="alert" hidden></p><div id="toolseat"></div></div>
+    <div id="toolbox" hidden><header><span></span><button id="toolwork" type="button" title="이 도구를 만든 일로 가서 말로 고칩니다" hidden>만든 일에서 고치기</button><button id="toolsave" type="button" title="브라우저에서 바로 열리는 파일 하나로 저장합니다. 학생에게 나눠 줄 수 있습니다" hidden>파일로 저장</button><button id="toolagain" type="button" title="도구가 멈췄거나 처음부터 다시 보고 싶을 때">다시 띄우기</button></header><p id="toolwarn" role="alert" hidden></p><div id="toolseat"></div></div>
+    <div id="webbox" hidden><header><button id="webback" type="button" aria-label="뒤로" title="뒤로">←</button><button id="webagain" type="button" aria-label="새로 고침" title="새로 고침">↻</button><form><input id="webaddress" aria-label="주소" autocomplete="off" spellcheck="false" placeholder="주소를 적고 Enter를 누르세요"></form><button id="webnew" type="button" title="새 탭을 엽니다">새 탭</button><button id="webtell" type="button" title="지금 보는 쪽의 주소를 입력칸에 적습니다">주소를 대화에 적기</button><button id="webclose" type="button" title="웹 화면을 닫습니다">닫기</button></header><div id="webtabs" role="tablist" aria-label="열린 웹 화면" hidden></div><div id="websaid" role="alert" hidden><span></span><button type="button">폴더 열기</button></div><div id="webask" role="alert" hidden><span></span><button type="button">확인</button><button type="button">취소</button></div><div id="webseat"></div><p id="webnone" hidden>주소나 찾을 말을 위 칸에 적어 주세요. 찾을 말은 가리지 않고 구글로 갑니다. 선생님이 직접 쓰는 브라우저이고, 여기서 보는 화면은 AI에 가지 않습니다. 나이스와 에듀파인은 쓰시던 브라우저에서 열어 주세요.</p></div>
+    <div id="filespane" hidden></div>
+    <div id="termbox" hidden><header><span>선생님이 직접 쓰는 창입니다. 여기에 적은 것과 나온 글은 AI에 가지 않습니다. 대화로 돌아가려면 F6을 누르세요.</span><button id="termagain" type="button" title="하던 명령을 끝내고 새로 엽니다">처음부터 다시</button></header><div id="termseat"></div></div>
     <div id="draftbox" role="region" aria-label="기안문" tabindex="0" hidden></div>
-    <div id="setukview" role="region" aria-label="세특 한 명씩 나란히 보기" hidden></div>
+    <div id="setukview" role="region" aria-label="한 명씩 나란히 보기" hidden></div>
     <p id="empty"></p>
   </section>
   <hr class="grip" data-grip="talk" tabindex="0" aria-orientation="vertical" aria-label="대화 넓이" title="끌어서 넓이를 바꿉니다. 두 번 누르면 처음 넓이로 돌아갑니다">
 </main>
 <!-- 메뉴 화면을 연 채로도 뜨므로, 알림이 이 창 안에 보이도록 다른 창보다 앞에 둔다 -->
 <dialog id="projectbox" aria-labelledby="projectask"><form><h2 id="projectask"></h2><p></p><input maxlength="40" autocomplete="off" aria-label="프로젝트 이름" placeholder="예: 현장체험학습"><div class="row"><button></button><button type="button" class="shut">취소</button></div></form></dialog>
+<dialog id="given" aria-label="넣은 자료"><header><strong>넣은 자료</strong><span></span><button type="button">닫기</button></header><div></div></dialog>
+<dialog id="directionbox" aria-labelledby="directionof"><form><h2 id="directionof"></h2><p>적어 두면 이 프로젝트의 모든 일이 다음 말부터 따릅니다. 이번에 하신 말씀이 지침과 다르면 그 말씀을 따릅니다. 보호를 켠 일에는 이름과 연락처를 가려서 보냅니다.</p><textarea aria-label="프로젝트 지침" spellcheck="false" placeholder="예: 문서는 늘 2학년부 양식으로 만든다. 인솔자는 표로 적는다."></textarea><small></small><div class="row"><button>저장</button><button type="button" class="shut">취소</button></div></form></dialog>
 <dialog id="sent" aria-label="AI에 보낸 내용"><header><strong>AI에 보낸 내용</strong><button type="button">닫기</button></header>
   <div></div>
   <form><input maxlength="40" aria-label="가릴 이름" placeholder="가려지지 않은 이름이 있으면 적어 주세요"><button>다음부터 가리기</button><label><input type="checkbox"> 다른 일에서도 늘 가리기</label></form></dialog>
@@ -117,34 +134,72 @@
   <section><div class="head"><h1 tabindex="-1" autofocus>설정</h1><button type="button" class="back">돌아가기</button></div><p>처음에 한 번 정해 두고 필요할 때 바꾸면 됩니다.</p>
     <div class="list">
       <button type="button" data-pane="ais server"><b>AI</b></button>
+      <button type="button" data-pane="links"><b>연결</b></button>
+      <button type="button" data-pane="plugins"><b>플러그인</b></button>
       <button type="button" data-pane="looks soul"><b>캐릭터와 말투</b></button>
-      <button type="button" data-pane="general alerts font"><b>일반 · 화면 모양</b></button>
+      <button type="button" data-pane="font general alerts"><b>화면 모양 · 일반</b></button>
       <button type="button" data-pane="keys"><b>단축키</b></button>
       <button type="button" data-pane="storage move"><b>저장과 옮기기</b></button>
       <button type="button" data-pane="trouble beta about"><b>의견·오류와 정보</b></button></div></section>
   <div class="panes">
     <section id="ais"><h2>AI</h2><div class="list"></div>
-      <p>바꾸면 새로 맡기는 일부터 그 AI가 합니다. 선생님 말씀과 필요한 자료도 그 AI로 보냅니다.</p>
-      <div id="usage" aria-live="polite" hidden></div></section>
+      <p>바꾸면 메인 대화의 다음 말과 새로 맡기는 일부터 그 AI가 합니다. 선생님 말씀과 필요한 자료도 그 AI로 보냅니다.</p>
+      <h3>사용량이 다 찼을 때</h3><label class="opt" for="backup"><span>이어서 할 AI</span><select id="backup" aria-describedby="passing"></select></label><p id="passing"></p>
+      <div id="usage" aria-live="polite" hidden></div>
+      <div id="spent" aria-live="polite" hidden></div></section>
     <section id="server"><h2>학교 AI</h2><p id="campus" class="now" role="status"></p>
       <p>학교 안에 AI 서버가 있으면 글을 밖으로 보내기 전에 그 서버가 이름과 연락처를 한 번 더 찾습니다. 없으면 비워 두셔도 됩니다. 학교 안 주소로만 보냅니다.</p>
       <form><label for="url">주소</label><input id="url" autocomplete="off" spellcheck="false" placeholder="http://192.168.0.10:8000/v1">
         <label for="pass">인증키</label><input id="pass" type="password" autocomplete="off">
         <label for="model">모델</label><input id="model" autocomplete="off" spellcheck="false" placeholder="비워 두면 서버의 첫 번째 모델을 씁니다">
         <div class="row"><button>확인하고 쓰기</button><button type="button">쓰지 않기</button></div></form></section>
-    <section id="looks"><h2>캐릭터</h2>
-      <p>아테나와 담당마다 캐릭터와 이름을 정할 수 있습니다. 쉴 때, 일할 때, 다 했을 때 캐릭터가 바뀌고 움직입니다.</p>
-      <h3>Gemini로 만들기</h3>
-      <p>아래 단추를 누르면 부탁 글이 복사되고 Gemini가 열립니다. 부탁 글을 붙여 넣고 원하는 그림이 있으면 함께 올려 움직이는 GIF를 받으세요. 받은 그림을 아래 칸에서 고르면 아테나가 세 모습으로 나눠 씁니다. 가로로 긴 그림은 세 모습으로, 아니면 한 모습으로 씁니다.</p>
-      <button type="button" class="folder" id="gemini">부탁 글 복사하고 Gemini 열기</button>
+    <section id="links"><h2 tabindex="-1">연결</h2>
+      <p>노션이나 구글 드라이브 같은 바깥 서비스를 아테나와 이어 둡니다. 이어 두면 "노션 회의록을 찾아 줘"처럼 말로 시킬 수 있습니다. 서비스의 안내에서 "MCP"나 "커넥터"라고 부르는 것을 연결합니다. 대화에서 켜고 끄거나 지워 달라고 하셔도 됩니다.</p>
       <div class="list"></div>
-      <p>학생 얼굴이나 이름이 있는 그림은 Gemini에 올리지 마세요. 아테나에서 고른 그림은 이 PC에서만 나누고 AI에 보내지 않습니다. 담당은 큰일을 나눠 맡을 때 아테나 옆에 나타납니다. 새 담당은 대화에서 "통계 담당을 둬 줘"처럼 말하면 생기고 일하는 방법도 말로 바꿀 수 있습니다. 이렇게 만든 담당은 메뉴의 배운 것에서 보거나 끌 수 있고 다른 선생님께 내보낼 수도 있습니다.</p></section>
+      <p class="now" role="status"></p><div class="row signing" hidden><button type="button">로그인 창 다시 열기</button><button type="button">그만두기</button></div>
+      <h3>새로 연결하기</h3>
+      <form>
+        <label for="link-paste">설정 글 붙여 넣기</label><textarea id="link-paste" class="paste" rows="2" autocomplete="off" spellcheck="false" placeholder='서비스가 {"mcpServers": …}로 시작하는 글을 주었으면 여기에 붙여 넣으세요. 아래 칸을 채워 드립니다.'></textarea>
+        <label for="link-name">이름</label><input id="link-name" name="name" autocomplete="off" spellcheck="false" maxlength="31" placeholder="notion처럼 영문자와 숫자로" required>
+        <label for="link-kind">연결하는 방법</label><select id="link-kind" name="kind"><option value="address">인터넷 주소로</option><option value="program">이 PC에서 도는 프로그램으로</option></select>
+        <div class="address"><label for="link-address">주소</label><input id="link-address" name="address" autocomplete="off" spellcheck="false" placeholder="https://">
+          <label for="link-login">로그인 방법</label><select id="link-login" name="login"><option value="none">없음 (필요하면 로그인 화면이 열립니다)</option><option value="oauth">브라우저에서 로그인</option><option value="header">서비스에서 받은 키</option></select>
+          <div class="header" hidden><label for="link-key">키</label><input id="link-key" name="key" type="password" autocomplete="off"></div></div>
+        <div class="program" hidden><label for="link-line">명령</label><input id="link-line" name="line" autocomplete="off" spellcheck="false" placeholder="npx -y 서비스이름">
+          <small>서비스의 안내에 적힌 명령을 한 줄로 적습니다. 빈칸이 든 말은 큰따옴표로 묶으세요. npx로 시작하면 이 PC에 Node.js가 있어야 하고, uvx로 시작하면 아테나에 든 것을 씁니다.</small>
+          <label for="link-env">설정값 (있을 때만)</label><textarea id="link-env" name="env" rows="3" autocomplete="off" spellcheck="false" placeholder="API_KEY=받은 키&#10;한 줄에 하나씩 적습니다"></textarea></div>
+        <div class="row"><button>확인하고 연결하기</button></div></form>
+      <p>키와 설정값은 이 PC에만 저장하고 다시 보여 드리지 않습니다. 바꾸려면 연결을 지우고 새로 연결해 주세요. 나이스와 에듀파인은 연결하지 않습니다.</p>
+      <p>켜 둔 연결이 답하지 않으면 아테나가 일을 시작할 준비를 할 때 그 연결을 최대 30초까지 기다립니다. 평소보다 늦게 시작하면 목록에서 "시험하기"로 답하는지 확인하고, 답하지 않는 것은 꺼 두세요.</p></section>
+    <section id="plugins"><h2>플러그인</h2>
+      <p class="leaky" hidden></p>
+      <div class="look" hidden></div>
+      <div class="shelf"><h3>설치된 플러그인</h3><p class="note" role="status"></p><div class="list"></div>
+        <h3>헤르메스 마켓</h3><p>아테나의 엔진인 헤르메스의 플러그인을 모아 둔 곳입니다. 누르면 무엇이 들었는지 먼저 보여 드리고, 설치는 그다음에 정하십니다. 이름과 설명이 대부분 영어라 영어로 찾으면 잘 나옵니다. GitHub 주소(또는 만든이/이름)를 넣으면 그것을 살펴봅니다.</p>
+        <form><label for="plugword">찾을 말이나 GitHub 주소</label><input id="plugword" autocomplete="off" spellcheck="false" placeholder="calendar"><div class="row"><button>찾기</button></div></form>
+        <p class="count" role="status"></p><div class="list found"></div></div></section>
+    <section id="looks"><h2>캐릭터</h2>
+      <p>아테나의 캐릭터와 이름을 정합니다. 쉴 때, 일할 때, 물어볼 때, 다 했을 때 모습이 바뀌고 움직입니다.</p>
+      <div class="list"></div>
+      <h3>내 캐릭터 만들기</h3>
+      <p>아래 단추를 누르면 부탁 글이 복사되고 Gemini가 열립니다. 부탁 글을 붙여 넣고 원하는 그림이 있으면 함께 올려 움직이는 GIF를 받으세요. 받은 그림을 위의 "내 그림 고르기"로 고르면 아테나가 세 모습으로 나눠 씁니다. 가로로 긴 그림은 세 모습으로, 아니면 한 모습으로 씁니다.</p>
+      <button type="button" class="folder" id="gemini">부탁 글 복사하고 Gemini 열기</button>
+      <p>학생 얼굴이나 이름이 있는 그림은 Gemini에 올리지 마세요. 아테나에서 고른 그림은 이 PC에서만 나누고 AI에 보내지 않습니다. 아테나 말고 다른 에이전트의 캐릭터는 에이전트 화면에서 고릅니다.</p>
+      <button type="button" class="folder" id="toagents">에이전트 화면 열기</button></section>
     <section id="soul"><h2>말투와 태도</h2>
       <p>아테나가 늘 지키는 말투와 일하는 태도입니다. 마음대로 고쳐 쓰셔도 됩니다. 저장하면 하던 대화도 다음 말부터 바뀝니다. 대화에서 "답을 더 짧게 해 줘"처럼 말씀하셔도 됩니다. 그때는 바뀔 글을 먼저 보여 드리고 여쭙니다.</p>
       <p>이 글은 맡기는 일마다 AI에 그대로 갑니다. 학생이나 동료의 개인정보는 적지 마세요. 이름이나 번호로 보이는 말 또는 가리기로 한 말이 있으면 저장할 수 없습니다.</p>
       <textarea aria-label="말투와 태도" spellcheck="false" maxlength="20000"></textarea>
       <div class="row"><button type="button" class="go">저장</button><button type="button" class="reset">처음대로</button></div>
       <p class="now" role="status"></p></section>
+    <section id="font"><h2>화면 모양</h2>
+      <p>아테나의 글자 크기, 화면 밝기, 색 테마, 글씨체를 취향에 맞게 고를 수 있습니다. 만든 문서의 글꼴과 크기는 바뀌지 않습니다.</p>
+      <div class="appearance-grid">
+        <label for="zoom-pick"><span>글자 크기</span><select id="zoom-pick" data-pref="zoom" aria-label="글자 크기"></select></label>
+        <label for="mode-pick"><span>화면 밝기</span><select id="mode-pick" data-pref="mode" aria-label="화면 밝기"></select></label>
+        <label for="theme-pick"><span>색 테마</span><select id="theme-pick" data-pref="theme" aria-label="색 테마"></select></label>
+        <label for="font-pick"><span>글씨체</span><select id="font-pick" data-pref="font" aria-label="글씨체"></select></label>
+      </div></section>
     <section id="general"><h2>일반</h2>
       <h3>창을 닫을 때</h3>
       <label class="opt"><input type="radio" name="close" value="tray" data-pref="close"><span>아테나 계속 켜 두기<small>맡긴 일을 계속하고 끝나면 알려 드립니다. 작업 표시줄 오른쪽 끝의 아테나 아이콘을 누르면 창이 다시 열립니다.</small></span></label>
@@ -153,38 +208,35 @@
       <label class="opt" id="login"><input type="checkbox" data-pref="login"><span>윈도에 로그인하면 아테나 켜 두기<small>창은 띄우지 않고 켜져 있다가 단축키를 누르면 창이 나타납니다.</small></span></label>
       <button type="button" id="login-store" class="folder" hidden>윈도 설정에서 바꾸기</button>
       <h3>일하는 동안</h3>
-      <label class="opt"><input type="checkbox" data-pref="confirm"><span>문서를 고치기 전에 바뀔 곳 먼저 보여 주기<small>이미 있는 문서를 고칠 때만 묻습니다. 적용을 누르기 전에는 선생님 파일을 바꾸지 않습니다. 새 문서 만들기와 예약한 일은 묻지 않습니다.</small></span></label>
-      <label class="opt"><input type="checkbox" data-pref="awake"><span>PC가 절전 모드로 들어가지 않게 하기<small>맡긴 일이 끝나면 평소대로 돌아갑니다. 화면은 평소처럼 꺼질 수 있습니다.</small></span></label></section>
+      <label class="opt"><input type="checkbox" data-pref="confirm"><span>문서를 고치기 전에 바뀔 곳 먼저 보여 주기<small>이미 있는 문서를 고칠 때만 묻습니다. 적용을 누르기 전에는 선생님 파일을 바꾸지 않습니다. 새 문서 만들기와 예약한 일은 묻지 않습니다. 일에 고른 작업 폴더의 파일은 바뀔 곳을 보여 드리지 않고 원본을 고칩니다.</small></span></label>
+      <label class="opt"><input type="checkbox" data-pref="awake"><span>PC가 절전 모드로 들어가지 않게 하기<small>맡긴 일이 끝나면 평소대로 돌아갑니다. 화면은 평소처럼 꺼질 수 있습니다.</small></span></label>
+      <h3>AI가 웹 사이트를 열 때</h3>
+      <label class="opt"><input type="radio" name="web" value="app" data-pref="web"><span>앱 안에서 보기<small>대화 옆에 웹 화면이 뜹니다. 함께 보면서 직접 누르고 적을 수 있습니다. 아래를 켜지 않으면 로그인은 일마다 따로 하고 남기지 않습니다.</small></span></label>
+      <label class="opt"><input type="radio" name="web" value="edge" data-pref="web"><span>엣지 창 따로 띄우기<small>앱 안에서 열리지 않거나 로그인을 받지 않는 사이트가 있을 때 고르세요. 로그인은 일이 끝나면 지워집니다.</small></span></label>
+      <label class="opt"><input type="checkbox" data-pref="weblogin"><span>웹 로그인 남겨 두기<small>켜면 앱 안에서 한 로그인이 이 PC에 남아 예약한 일을 뺀 모든 일의 AI가 그 로그인을 쓸 수 있고, 끄면 남은 로그인을 지웁니다.</small></span></label>
+      <button type="button" class="folder" id="webforget">앱 안의 웹 로그인 지우기</button></section>
     <section id="alerts"><h2>알림</h2>
       <label class="opt"><input type="checkbox" data-pref="notify"><span>일이 끝나면 알림 받기<small>아테나 창을 보고 있지 않을 때만 알립니다. 알림을 누르면 그 일이 열립니다.</small></span></label>
       <p>윈도의 방해 금지가 켜져 있으면 알림이 보이지 않을 수 있습니다.</p><button type="button" class="folder">윈도 알림 설정 열기</button></section>
     <section id="keys"><h2>단축키</h2>
       <h3>다른 프로그램을 쓰는 중에</h3>
-      <div class="opt"><input type="checkbox" id="use-summon" data-pref="summon"><span><kbd data-key="summon">Ctrl+Alt+A</kbd> <label for="use-summon">아테나 창 열기</label><button type="button" class="rekey" data-rekey="summon">바꾸기</button><small id="key-summon" class="fail" hidden>다른 프로그램이 이 단축키를 쓰고 있어 켜지 못했습니다. 다른 단축키로 바꿔 보세요.</small></span></div>
-      <div class="opt"><input type="checkbox" id="use-quick" data-pref="quick"><span><kbd data-key="quick">Ctrl+Alt+Space</kbd> <label for="use-quick">작은 입력창 열기</label><button type="button" class="rekey" data-rekey="quick">바꾸기</button><small>작은 입력창에 쓴 글은 메인 대화에 바로 맡깁니다.</small><small id="key-quick" class="fail" hidden>다른 프로그램이 이 단축키를 쓰고 있어 켜지 못했습니다. 다른 단축키로 바꿔 보세요.</small></span></div>
+      <div class="opt"><input type="checkbox" id="use-summon" data-pref="summon"><span><kbd data-key="summon">Ctrl+Alt+A</kbd> <label id="name-summon" for="use-summon">아테나 창 열기</label><button type="button" class="rekey" id="rekey-summon" aria-labelledby="name-summon rekey-summon" data-rekey="summon">바꾸기</button><small id="key-summon" class="fail" hidden>다른 프로그램이 이 단축키를 쓰고 있어 켜지 못했습니다. 다른 단축키로 바꿔 보세요.</small></span></div>
+      <div class="opt"><input type="checkbox" id="use-quick" data-pref="quick"><span><kbd data-key="quick">Ctrl+Alt+Space</kbd> <label id="name-quick" for="use-quick">작은 입력창 열기</label><button type="button" class="rekey" id="rekey-quick" aria-labelledby="name-quick rekey-quick" data-rekey="quick">바꾸기</button><small>작은 입력창에 쓴 글은 "보낼 곳"에서 고른 메인 대화나 새 일에 바로 맡깁니다.</small><small id="key-quick" class="fail" hidden>다른 프로그램이 이 단축키를 쓰고 있어 켜지 못했습니다. 다른 단축키로 바꿔 보세요.</small></span></div>
       <h3>아테나 안에서</h3>
-      <dl><dt><kbd>Enter</kbd></dt><dd>보내기</dd><dt><kbd>Shift+Enter</kbd></dt><dd>줄 바꾸기</dd><dt><kbd>Esc</kbd></dt><dd>열린 것 닫기, 닫을 것이 없으면 두 번 눌러 하던 일 멈추기</dd><dt><kbd>Ctrl+Shift+V</kbd></dt><dd>긴 글을 자료로 바꾸지 않고 그대로 붙여 넣기</dd><dt><kbd>↑</kbd></dt><dd>빈 입력칸에서 앞에 한 말 불러오기</dd><dt><kbd>Tab</kbd></dt><dd>빈 입력칸에 흐리게 보이는 다음 말 채우기</dd><dt><kbd>Ctrl+N</kbd></dt><dd>새 일 따로 열기</dd><dt><kbd>Ctrl+K</kbd></dt><dd>일, 문서, 메뉴 찾기</dd><dt><kbd>Ctrl+F</kbd></dt><dd>대화와 문서에서 찾기</dd><dt><kbd>Ctrl+,</kbd></dt><dd>설정 열기</dd><dt><kbd>Ctrl+/</kbd></dt><dd>이 단축키 목록 보기</dd><dt><kbd>Ctrl+휠</kbd></dt><dd>문서 미리보기 키우고 줄이기</dd><dt><kbd>Ctrl+=</kbd> <kbd>Ctrl+-</kbd> <kbd>Ctrl+0</kbd></dt><dd>글자 크게, 작게, 보통으로</dd><dt><kbd>Ctrl+Q</kbd></dt><dd>아테나 끝내기</dd></dl></section>
-    <section id="font"><h2>화면 모양</h2>
-      <p>아테나의 화면 밝기, 색 테마, 글씨체, 글자 크기를 취향에 맞게 고를 수 있습니다. 만든 문서의 글꼴과 크기는 바뀌지 않습니다.</p>
-      <div class="appearance-grid">
-        <label for="mode-pick"><span>화면 밝기</span><select id="mode-pick" data-pref="mode" aria-label="화면 밝기"></select></label>
-        <label for="theme-pick"><span>색 테마</span><select id="theme-pick" data-pref="theme" aria-label="색 테마"></select></label>
-        <label for="font-pick"><span>글씨체</span><select id="font-pick" data-pref="font" aria-label="글씨체"></select></label>
-        <label for="zoom-pick"><span>글자 크기</span><select id="zoom-pick" data-pref="zoom" aria-label="글자 크기"></select></label>
-      </div></section>
+      <dl><dt><kbd>Enter</kbd></dt><dd>보내기. 일하는 중이면 하는 일에 바로 덧붙이기</dd><dt><kbd>Ctrl+Enter</kbd></dt><dd>일하는 중에, 하는 일이 끝난 뒤에 전할 말로 보내기</dd><dt><kbd>Shift+Enter</kbd></dt><dd>줄 바꾸기</dd><dt><kbd>Esc</kbd></dt><dd>열린 것 닫기, 닫을 것이 없으면 두 번 눌러 하던 일 멈추기</dd><dt><kbd>Ctrl+Shift+V</kbd></dt><dd>긴 글을 자료로 바꾸지 않고 그대로 붙여 넣기</dd><dt><kbd>/</kbd></dt><dd>입력칸에서 바로 할 일과 스킬 고르기</dd><dt><kbd>@</kbd></dt><dd>입력칸에서 문서, 자료, 양식, 지난 일, 에이전트 가리키기</dd><dt><kbd>↑</kbd></dt><dd>빈 입력칸에서 앞에 한 말 불러오기</dd><dt><kbd>Tab</kbd></dt><dd>빈 입력칸에 흐리게 보이는 다음 말 채우기</dd><dt><kbd>Ctrl+N</kbd></dt><dd>새 일 따로 열기</dd><dt><kbd>Ctrl+K</kbd></dt><dd>일, 문서, 메뉴 찾기</dd><dt><kbd>Ctrl+F</kbd></dt><dd>대화와 문서에서 찾기</dd><dt><kbd>F6</kbd></dt><dd>대화 옆 브라우저와 터미널에서 입력칸으로 돌아오기</dd><dt><kbd>Ctrl+,</kbd></dt><dd>설정 열기</dd><dt><kbd>Ctrl+/</kbd></dt><dd>이 단축키 목록 보기</dd><dt><kbd>Ctrl+휠</kbd></dt><dd>문서 미리보기 키우고 줄이기</dd><dt><kbd>Ctrl+=</kbd> <kbd>Ctrl+-</kbd> <kbd>Ctrl+0</kbd></dt><dd>글자 크게, 작게, 보통으로</dd><dt><kbd>Ctrl+Q</kbd></dt><dd>아테나 끝내기</dd></dl></section>
     <section id="storage"><h2>저장</h2>
-      <p>맡긴 일, 받은 자료, 만든 문서와 지난 버전, 쓰다 만 글은 이 PC의 아래 폴더에 저장됩니다.</p>
+      <p>맡긴 일, 받은 자료, 만든 문서와 이전 버전, 쓰다 만 글은 이 PC의 아래 폴더에 저장됩니다.</p>
       <p id="home"></p><button type="button" class="folder">폴더 열기</button>
       <p>문서를 원하는 곳에 두려면 문서 위의 "다른 곳에 저장"을 누르세요.</p>
       <div class="list"><button id="emptykept" type="button" hidden><b>휴지통 비우기</b><small></small></button></div>
-      <h3>모두 지우기</h3><p>이 PC의 아테나에 둔 일과 문서, 배운 것, 학교 양식, AI 연결을 모두 지우고 처음 상태로 되돌립니다. 다른 곳에 저장한 문서와 Claude Code의 로그인은 남습니다. 되돌릴 수 없습니다. 누르면 한 번 더 묻습니다.</p><button id="wipe" type="button">모두 지우기</button></section>
+      <h3>모두 지우기</h3><p>맡긴 일과 문서, 학생 명단, 배운 것, AI 연결과 연결한 서비스처럼 이 PC의 아테나에 둔 것을 모두 지우고 처음 상태로 되돌립니다. 다른 곳에 저장한 문서와 Claude Code의 로그인은 남습니다. 되돌릴 수 없습니다. 누르면 한 번 더 묻습니다.</p><button id="wipe" type="button">모두 지우기</button></section>
     <section id="move"><h2>다른 PC로 옮기기</h2>
-      <p>맡긴 일과 문서, 배운 것, 학교 양식, 학생 명단, 학사일정, 업무분장, 맡은 일과 마감, 내 페이지와 페이지·도구에 적은 기록(상담 기록 등, 떼어 둔 페이지 포함)을 파일 하나에 담아 새 PC의 아테나로 옮깁니다. AI 연결, 학교 AI 주소, 시간표 폴더는 담지 않으니 새 PC에서 다시 정해 주세요.</p>
+      <p>맡긴 일과 문서, 프로젝트 지침, 배운 것, 에이전트, 학교 양식, 학생 명단, 학사일정, 교시 시각, 업무분장, 맡은 일과 마감, 수업 메모, 예약한 일, 내 페이지와 페이지·도구에 적은 기록(떼어 둔 페이지 포함), 말투와 태도, 캐릭터, 고정하거나 보관한 표시를 파일 하나에 담아 새 PC의 아테나로 옮깁니다. 예약한 일은 꺼진 채로 들어가니 새 PC에서 켜 주세요. AI 연결, 에이전트마다 정한 AI, 연결한 서비스, 플러그인, 학교 AI 주소, 컴시간알리미 폴더, 함께 저장할 폴더, 파일 화면에서 고른 폴더와 화면 설정은 PC마다 다를 수 있어 담지 않으니 새 PC에서 다시 정해 주세요. 보내지 않고 쓰던 글과, 작업 폴더를 고치기 전으로 되돌리는 사본도 담지 않습니다.</p>
       <h3>이 PC에서 내보내기</h3><p>파일에는 학생의 실제 이름이 든 자료가 들어가므로 암호로 잠급니다. 암호는 아테나도 모릅니다. 잊으면 파일을 열 수 없습니다. 새 PC로 옮긴 뒤에는 파일을 지워 주세요.</p>
       <form><label for="lock">암호 (8자 이상)</label><input id="lock" type="password" autocomplete="new-password" minlength="8" required>
         <label for="lock2">암호 한 번 더</label><input id="lock2" type="password" autocomplete="new-password" required>
         <div class="row"><button>옮길 파일 만들기</button></div></form>
-      <h3>새 PC에서 가져오기</h3><p>이 PC의 일, 배운 것, 학교 양식, 학생 명단, 학사일정, 업무분장, 맡은 일과 마감, 내 페이지와 페이지·도구에 적은 기록(떼어 둔 페이지 포함)이 가져온 것으로 바뀌고 서로 합쳐지지 않습니다.</p>
+      <h3>새 PC에서 가져오기</h3><p>이 PC의 일, 프로젝트 지침, 배운 것, 에이전트, 학교 양식, 학생 명단, 학사일정, 교시 시각, 업무분장, 맡은 일과 마감, 수업 메모, 예약한 일, 내 페이지와 페이지·도구에 적은 기록(떼어 둔 페이지 포함), 말투와 태도, 캐릭터가 가져온 것으로 바뀌고 서로 합쳐지지 않습니다.</p>
       <form><label for="unlock">내보낼 때 정한 암호</label><input id="unlock" type="password" autocomplete="off" required>
         <div class="row"><button>파일 골라 가져오기</button></div></form></section>
     <section id="trouble"><h2>의견 보내기</h2>
@@ -200,23 +252,30 @@
       <p id="version"></p>
       <p>교사를 위한 에이전트입니다. 헤르메스 에이전트(Hermes Agent)를 엔진으로 씁니다.</p>
       <div id="news" hidden><h3>이 버전에서 바뀐 것</h3><ul></ul></div>
-      <div id="license"><h3>라이선스</h3><p>아테나는 자유 소프트웨어입니다. GNU AGPL 3.0 또는 그 뒤의 버전에 따라 누구나 쓰고, 고치고, 다시 배포할 수 있습니다. 법이 허락하는 범위에서 어떤 보증도 하지 않습니다. © 2026 고규현</p><p>이 버전의 소스 코드는 설치 파일로 받았으면 함께 둔 athena-source 파일에, Microsoft Store에서 받았으면 스토어의 아테나 소개 글에 적은 주소에 있습니다.</p><div class="row"><button type="button" class="folder" data-notice="license">라이선스 전문 열기</button></div></div>
+      <div id="license"><h3>라이선스</h3><p>아테나는 자유 소프트웨어입니다. GNU AGPL 3.0 또는 그 뒤의 버전에 따라 누구나 쓰고, 고치고, 다시 배포할 수 있습니다. 법이 허락하는 범위에서 어떤 보증도 하지 않습니다. © 2026 고규현</p><p>이 버전의 소스 코드는 설치 파일로 받았으면 함께 둔 athena-source 파일에, Microsoft Store에서 받았으면 <a href="https://github.com/airmang/athena-agent" target="_blank">GitHub의 athena-agent</a>에 있습니다. 쓰는 법은 <a href="https://athena-docs.athena-school.workers.dev" target="_blank">아테나 문서</a>에 있습니다.</p><div class="row"><button type="button" class="folder" data-notice="license">라이선스 전문 열기</button></div></div>
       <div id="notices" hidden><h3>공개 프로그램</h3><p>아테나에 든 공개 프로그램과 모델, 글꼴의 이름과 라이선스 글입니다.</p><div class="row"><button type="button" class="folder" data-notice="own">공개 프로그램 고지 열기</button><button type="button" class="folder" data-notice="electron">Electron 고지</button><button type="button" class="folder" data-notice="chromium">Chromium 고지</button></div></div>
       <details id="tools"><summary>다른 헤르메스에서 쓰기</summary>
       <p>이미 쓰는 헤르메스에서도 한글, 엑셀, 파워포인트 문서를 만들고 고칠 수 있게 문서 도구를 붙입니다.</p>
       <h3>붙이기</h3><p>아래 명령을 복사해 파워셸에 붙여 넣으세요. 도구를 켤지 물으면 Y를 누릅니다.</p><pre></pre><button type="button">복사하기</button>
       <h3>자료와 결과</h3><p>문서 폴더의 ‘아테나 문서 도구’에서 자료를 읽고 결과를 만듭니다.</p><button type="button" class="folder">폴더 열기</button>
       <h3>이름을 가리지 않습니다</h3><p>그 헤르메스는 자료를 그대로 AI에 보냅니다. 학생 정보가 든 일은 아테나에서 맡겨 주세요.</p></details></section></div></dialog>
+<dialog id="agentroom" class="room" aria-label="에이전트">
+  <section><div class="head"><h1 tabindex="-1" autofocus>에이전트</h1><button type="button" class="back">돌아가기</button></div><p>자주 맡기는 일마다 이름과 말투, 일하는 방법을 정해 둡니다. 따로 대화하거나 메인 대화에서 이름을 불러 시키면 됩니다.</p>
+    <div class="row"><button id="addagent" type="button">에이전트 추가하기</button></div>
+    <div class="list"></div></section>
+  <header><b></b><button type="button">대화 시작</button><button type="button">내보내기</button><button type="button"></button></header>
+  <article></article></dialog>
 <dialog id="skillroom" class="room" aria-label="스킬">
   <section><div class="head"><h1 tabindex="-1" autofocus>스킬</h1><button type="button" class="back">돌아가기</button></div><p>학교 일에 맞춰 미리 익혀 둔 방법입니다. 여기 없는 일도 말로 맡기면 됩니다.</p>
+    <div class="row"><button type="button" class="take">받은 스킬 넣기</button></div>
     <div class="list"></div></section>
   <header><b></b></header>
   <article></article></dialog>
 <dialog id="memory" class="room" aria-label="배운 것">
   <section><div class="head"><h1 tabindex="-1" autofocus>배운 것</h1><button type="button" class="back">돌아가기</button></div><p>아테나가 일하면서 기억한 것과 익힌 순서입니다.<br>눌러서 보고, 끄거나 지울 수 있습니다. 기억과 스킬은 글을 직접 고칠 수 있습니다.</p>
-    <div class="row"><button id="take" type="button">받은 스킬 넣기</button></div>
+    <div class="row"><button type="button" class="take">받은 스킬 넣기</button></div>
     <div class="list"></div></section>
-  <header><b></b><button type="button">이 방식으로 맡기기</button><button type="button">내보내기</button><button type="button"></button><button type="button">고쳐 쓰기</button><button type="button"></button><button type="button"></button></header>
+  <header><b></b><button type="button">맡기기</button><button type="button">내보내기</button><button type="button"></button><button type="button">고치기</button><button type="button"></button><button type="button"></button></header>
   <article></article></dialog>
 <dialog id="pagepick" class="room" aria-label="페이지 붙이기">
   <section><div class="head"><h1 tabindex="-1" autofocus>페이지 붙이기</h1><button type="button" class="back">돌아가기</button></div><p>고른 것은 왼쪽 "내 페이지"에 붙어 누르면 바로 열립니다. 떼어도 자료는 지우지 않습니다.</p></section>
@@ -230,33 +289,43 @@
 <dialog id="duties" class="room" aria-label="맡은 일">
   <section><div class="head"><h1 tabindex="-1" autofocus>맡은 일</h1><button type="button" class="back">돌아가기</button></div><p>업무분장과 이번 학기 맡은 일, 마감을 이 PC에 적어 둡니다. "맡기기"를 눌러도 바로 보내지 않습니다.</p>
     <div class="charge"><header><h2>업무분장</h2><button type="button">적기</button></header><p></p>
-      <form hidden><button type="button" class="table">업무분장표에서 고르기</button><input type="search" aria-label="업무분장표에서 찾기" placeholder="이름이나 부서로 찾기" hidden><div class="rows" hidden></div><label for="charge" class="sr-only">업무분장</label><textarea id="charge" rows="5" maxlength="4000" placeholder="학교에서 나눠 맡은 업무를 적거나, 위에서 업무분장표 파일을 골라 내 줄을 누르세요."></textarea><div class="row"><button>적어 두기</button><button type="button" class="folder">고치지 않기</button></div></form></div>
+      <form hidden><button type="button" class="table">업무분장표에서 고르기</button><input type="search" aria-label="업무분장표에서 찾기" placeholder="이름이나 부서로 찾기" hidden><div class="rows" hidden></div><label for="charge" class="sr-only">업무분장</label><textarea id="charge" rows="5" maxlength="4000" placeholder="학교에서 나눠 맡은 업무를 적거나, 위에서 업무분장표 파일을 골라 내 줄을 누르세요."></textarea><div class="row"><button>적어 두기</button><button type="button" class="folder">그만두기</button></div></form></div>
     <form class="quick-duty"><label for="duty" class="sr-only">맡은 일</label><input id="duty" autocomplete="off" maxlength="80" placeholder="+ 맡은 일을 적고 Enter를 누르세요" required>
       <label for="due" class="sr-only">마감</label><input id="due" type="date" aria-label="마감 날짜">
       <div class="row"><button>적어 두기</button><button type="button" class="folder" hidden>고치지 않기</button></div></form></section>
   <header><b></b></header>
   <div><div class="list"></div></div></dialog>
 <dialog id="timed" class="room" aria-label="예약한 일">
-  <section><div class="head"><h1 tabindex="-1" autofocus>예약한 일</h1><button type="button" class="back">돌아가기</button></div><p>할 일과 시간을 적어 두면 그때 아테나가 새 일로 맡아 합니다. 창을 닫아도 아테나가 켜져 있으면 실행합니다.</p>
+  <section><div class="head"><h1 tabindex="-1" autofocus>예약한 일</h1><button type="button" class="back">돌아가기</button></div><p>할 일과 시각을 적어 두면 그때 아테나가 새 일로 맡아 합니다. 창을 닫아도 아테나가 켜져 있으면 실행합니다.</p>
     <form><label for="tdo">할 일</label><textarea id="tdo" rows="3" maxlength="2000" required></textarea>
-      <label for="tkind">시간</label><select id="tkind"><option value="daily">매일</option><option value="weekly">매주</option><option value="once">한 번</option></select>
+      <label for="tagent">맡을 에이전트</label><select id="tagent"></select>
+      <div class="when"><div><label for="tkind">반복</label><select id="tkind"><option value="daily">매일</option><option value="weekly">매주</option><option value="monthly">매월</option><option value="every">몇 분마다</option><option value="once">한 번</option></select></div><div><label for="ttime">시각</label><input id="ttime" type="time" required></div></div>
+      <div class="pair" id="tgap" hidden><input id="tevery" type="number" min="1" max="1440" aria-label="간격"><select id="tunit" aria-label="간격의 단위"><option value="1">분마다</option><option value="60">시간마다</option></select></div>
       <fieldset id="tdays" hidden><legend>요일</legend><label><input type="checkbox" value="1"> 월</label><label><input type="checkbox" value="2"> 화</label><label><input type="checkbox" value="3"> 수</label><label><input type="checkbox" value="4"> 목</label><label><input type="checkbox" value="5"> 금</label><label><input type="checkbox" value="6"> 토</label><label><input type="checkbox" value="0"> 일</label></fieldset>
       <label for="tdate" hidden>날짜</label><input id="tdate" type="date" hidden>
-      <label for="ttime">시각</label><input id="ttime" type="time" required>
-      <label class="pick"><input type="checkbox" id="twith"> 학교 양식, 공통 자료, 시간표, 학사일정도 함께 보기</label>
-      <small>켜면 그때 아테나에 넣어 둔 것도 선생님이 다시 확인하지 않고 함께 봅니다. 끄면 적어 둔 글만 보냅니다.</small>
+      <label for="tday" hidden>날짜</label><select id="tday" hidden></select><small id="tshort" hidden>이 날짜가 없는 달에는 그 달 말일에 합니다.</small>
+      <label for="tuntil" hidden>끝 시각</label><input id="tuntil" type="time" hidden>
+      <label for="tend">언제까지 (비워 두면 계속합니다)</label><input id="tend" type="date">
+      <small id="tpass" hidden>정한 시각 사이에만 합니다. 꺼져 있거나 다른 일을 하느라 지난 때는 묻지 않고 다음 때에 합니다. 같은 날에는 한 일에 이어서 합니다.</small>
+      <fieldset><legend>볼 자료</legend><button type="button" id="tfiles">파일 붙이기</button><button type="button" id="tfolder">폴더 붙이기</button><ul id="tpaths"></ul>
+        <small>폴더를 붙이면 그때 들어 있는 파일을 하위 폴더까지 모아 봅니다.</small>
+        <label id="tfreshly" hidden><input type="checkbox" id="tfresh"> 새로 들어오거나 바뀐 파일이 있을 때만 하기</label></fieldset>
+      <label class="pick"><input type="checkbox" id="twith"> 학교 양식, 공통 자료, 시간표, 학사일정, 지난 대화도 함께 보기</label>
+      <small>켜면 그때 아테나에 넣어 둔 것도 선생님이 다시 확인하지 않고 함께 봅니다. 끄면 적어 둔 글과 붙인 파일만 보냅니다.</small>
       <label class="pick"><input type="checkbox" id="tprotect" checked> 개인정보 보호 (이름, 연락처, 학번을 가려서 보냅니다)</label>
-      <div class="row"><button>예약하기</button><button type="button" class="folder" hidden>고치지 않기</button></div></form></section>
+      <div class="row end"><button>예약하기</button><button type="button" class="folder" hidden>고치지 않기</button></div></form></section>
   <header><b></b></header>
   <div><div class="list"></div></div></dialog>
 <dialog id="forms" class="room" aria-label="학교 양식">
-  <section><div class="head"><h1 tabindex="-1" autofocus>학교 양식</h1><button type="button" class="back">돌아가기</button></div><p>빈 양식과 학교 지침을 넣어 두면 여러 일에서 아테나가 알아서 찾아 씁니다.</p>
+  <div class="wings"><h1 class="sr-only" tabindex="-1" autofocus>학교 양식</h1><button type="button" data-wing="forms">양식과 자료</button><button type="button" data-wing="mine">내 서식</button><button type="button" data-wing="market">서식 마켓</button><button type="button" class="back">돌아가기</button></div>
+  <section><p>빈 양식과 학교 지침을 넣어 두면 여러 일에서 아테나가 알아서 찾아 씁니다.</p>
     <div class="row"><button id="addforms" type="button">양식 넣기</button><button id="addshared" type="button">공통 자료 넣기</button></div>
     <div class="list"></div></section>
   <header><b></b><button type="button">빼기</button></header>
-  <iframe sandbox="allow-same-origin" title="양식 미리보기" hidden></iframe></dialog>
+  <iframe sandbox="allow-same-origin" title="양식 미리보기" hidden></iframe>
+  <div class="stand" hidden></div></dialog>
 <dialog id="roster" class="room" aria-label="학생 명단">
-  <section><div class="head"><h1 tabindex="-1" autofocus>학생 명단</h1><button type="button" class="back">돌아가기</button></div><p>명렬표 파일을 넣어 두면 보호를 켠 일에서 이름과 학번을 늘 가립니다. 명단은 이 PC에만 둡니다.</p>
+  <section><div class="head"><h1 tabindex="-1" autofocus>학생 명단</h1><button type="button" class="back">돌아가기</button></div><p>명렬표 파일을 넣어 두면 보호를 켠 일에서 자동으로 못 찾은 이름과 학번도 명단을 보고 가립니다. 그래도 놓치는 것이 있을 수 있습니다. 명단은 이 PC에 두고 AI에 보내지 않습니다.</p>
     <div class="row"><button id="addroster" type="button">명단 넣기</button></div>
     <form><input maxlength="40" aria-label="늘 가릴 말" placeholder="별명처럼 늘 가릴 말"><button>넣기</button></form>
     <div class="list"></div></section>
@@ -266,13 +335,14 @@
   <section><div class="head"><h1 tabindex="-1" autofocus>시간표</h1><button type="button" class="back">돌아가기</button></div><p></p>
     <div class="row"><select aria-label="교사"></select></div>
     <div class="list"></div>
-    <button type="button" class="folder">알리미 폴더 고르기</button></section>
+    <button type="button" class="folder">컴시간알리미 폴더 고르기</button></section>
   <header><b></b><button type="button">지난주</button><button type="button">이번 주</button><button type="button">다음 주</button></header>
   <div><table></table></div></dialog>
 <dialog id="calendar" class="room" aria-label="학사일정">
   <section><div class="head"><h1 tabindex="-1" autofocus>학사일정</h1><button type="button" class="back">돌아가기</button></div><p role="status"></p>
     <form hidden><label for="neis">나이스 인증키</label><input id="neis" type="password" autocomplete="off">
       <small>나이스 교육정보 개방포털(open.neis.go.kr)에서 선생님이 직접 받은 키입니다. 이 PC에 저장하고 AI에는 주지 않습니다.</small>
+      <a href="https://open.neis.go.kr/" target="_blank" rel="noreferrer">인증키 받는 곳 열기</a>
       <label for="school">학교 이름</label><div class="row"><input id="school" autocomplete="off" maxlength="40" required><button>찾기</button></div></form>
     <div class="trouble" role="status" hidden><h2></h2><p></p><button type="button"></button></div>
     <div class="list" aria-live="polite"></div>
@@ -280,9 +350,15 @@
   <header><b></b><button type="button">지난달</button><button type="button">이번 달</button><button type="button">다음 달</button></header>
   <div><table></table><div class="list"></div></div></dialog>
 <dialog id="bells" aria-label="교시 시각">
-  <form><h2>교시 시각</h2><p>교시마다 시작 시각을 적으면 오늘 화면이 지금 수업과 다음 수업을 알려 드립니다. 이 PC에만 둡니다.</p><div class="list"></div>
+  <form><h2>교시 시각</h2><p>교시마다 시작 시각을 적으면 오늘 화면이 지금 수업과 다음 수업을 알려 드립니다. 1교시를 적으면 4교시까지, 점심 뒤 5교시를 적으면 그 뒤를 쉬는 시간 10분으로 채웁니다. 다른 곳은 고치세요. 이 PC에 둡니다.</p><div class="list"></div>
     <label class="length">한 교시 <select><option value="40">40분</option><option value="45">45분</option><option value="50">50분</option></select></label>
     <div class="row"><button>저장</button><button type="button" class="shut">닫기</button></div></form></dialog>
+<dialog id="lesson" aria-label="수업 메모">
+  <form><h2></h2><p class="lately"></p><details></details>
+    <label>이번 시간 메모<input autocomplete="off" maxlength="300" placeholder="3쪽까지 함, 다음은 실험"></label>
+    <h3>수업 자료</h3><div class="links lines"></div><div class="row"><select aria-label="맡긴 일 잇기"></select><button type="button" class="attach">파일 잇기</button></div>
+    <p>창을 닫으면 적은 대로 저장됩니다. 대화에서 묻거나 적어 달라고 할 때만 AI가 봅니다. "이 수업 준비 맡기기"는 메인 대화의 입력칸에 적기만 하고 보내지 않습니다.</p>
+    <div class="row"><button>저장하고 닫기</button><button type="button" class="hand">이 수업 준비 맡기기</button></div></form></dialog>
 <div id="notice" role="alert" hidden></div>
 <script type="module" src="screen.mjs"></script>
 </body>

@@ -1,19 +1,22 @@
-# PR마다 회귀 시험(npm test)을 돌린다. 실제 AI를 쓰는 시험은 여기서 돌리지 않는다.
+# PR마다 코드 점검(npm run lint)과 회귀 시험(npm test)을 돌린다. 실제 AI를 쓰는 시험은 여기서 돌리지 않는다.
 name: 회귀 시험
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
+# 개발 저장소는 PR에서 이미 돌리므로, 합친 뒤에는 공개 저장소에서만 한 번 더 돌린다.
 jobs:
-  test:
+  lint:
+    if: github.event_name != 'push' || github.repository == 'airmang/athena-agent'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     env:
-      # 시험은 Electron 창을 띄우지 않는다. 내려받지 않아 빠르고, 내려받기 실패로 멈추지 않는다.
       ELECTRON_SKIP_BINARY_DOWNLOAD: 1
     steps:
       - uses: actions/checkout@v4
@@ -24,17 +27,20 @@ jobs:
           node-version: 24
           cache: npm
       - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-      - run: npm ci --include=dev
-      - run: uv sync --project app/engine --locked
-      - run: uv sync --project app/hwpx-tools --locked
-      - run: npm test
-  test-windows:
-    runs-on: windows-latest
+      - run: npm ci --include=dev --ignore-scripts
+      - run: npm run lint
+  test:
+    if: github.event_name != 'push' || github.repository == 'airmang/athena-agent'
+    # work.test.cjs가 절반이 넘어 셋으로 나누고, 0/3은 그 파일을 뺀 나머지(npm test)를 돌린다.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        part: [0/3, 1/3, 2/3, 3/3]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    env: # 시험은 Electron 창을 띄우지 않는다. Electron은 처음 켤 때 내려받으므로 여기서는 받지 않는다.
+      WORK_PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,8 +55,9 @@ jobs:
       - run: npm ci --include=dev
       - run: uv sync --project app/engine --locked
       - run: uv sync --project app/hwpx-tools --locked
-      - run: npm test
+      - run: ${{ matrix.part == '0/3' && 'npm test' || 'node --test app/tests/work.test.cjs' }}
   docs:
+    if: github.event_name != 'push' || github.repository == 'airmang/athena-agent'
     # 문서 사이트가 찍히는지, 글끼리 잇는 링크가 끊기지 않았는지만 본다. 올리지는 않는다.
     runs-on: ubuntu-latest
     timeout-minutes: 10

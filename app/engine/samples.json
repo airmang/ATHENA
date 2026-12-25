@@ -1,0 +1,72 @@
+{
+  "notice": {"name": "안내문", "plan": {
+    "schemaVersion": "hwpx.document_plan.v1",
+    "title": "독서 캠프 안내",
+    "metadata": {"date": "2027. 5. 6.", "organization": "도서관 담당"},
+    "design": {"layout": "standard", "palette": "mono", "font_pack": "hancom_sans"},
+    "blocks": [
+      {"type": "paragraph", "text": "한 학기 동안 읽은 책을 친구들과 나누는 자리를 마련했습니다. 책 한 권을 골라 오면 됩니다."},
+      {"type": "table", "header": ["항목", "내용", "항목", "내용"], "widths_mm": "auto", "rows": [["날짜", "2027. 5. 22.(토)", "시간", "09:00~12:00"], ["장소", "본관 2층 도서관", "대상", "1, 2학년 30명"], ["준비물", "나누고 싶은 책 한 권, 필기도구", "", ""]]},
+      {"type": "heading", "text": "하루 일정"},
+      {"type": "table", "header": ["시간", "활동", "장소"], "widths_mm": [36, 94, 40], "rows": [["09:00", "인사와 모둠 나누기", "도서관"], ["09:20", "책 이야기 나누기", "도서관"], ["10:30", "한 쪽 소개 글 쓰기", "창가 자리"], ["11:30", "글 돌려 읽기", "도서관"]]},
+      {"type": "heading", "text": "신청 방법"},
+      {"type": "bullets", "items": ["5월 14일(금)까지 도서관에 신청서를 냅니다.", "자리가 차면 먼저 낸 순서로 정합니다."]}
+    ]
+  }},
+  "minutes": {"name": "회의록", "plan": {
+    "schemaVersion": "hwpx.document_plan.v1",
+    "title": "교과 협의회 회의록",
+    "metadata": {"date": "2027학년도\n1학기", "organization": "정보과"},
+    "design": {"layout": "standard", "palette": "mono", "font_pack": "hancom_sans"},
+    "blocks": [
+      {"type": "table", "header": ["항목", "내용", "항목", "내용"], "widths_mm": "auto", "rows": [["일시", "2027. 4. 1.(목) 15:30", "장소", "컴퓨터실 2"], ["참석", "정보과 교사 3명", "기록", "정보과 부장"]]},
+      {"type": "heading", "text": "안건"},
+      {"type": "bullets", "items": ["1학기 수행평가의 영역과 비율", "컴퓨터실 헤드셋 수리"]},
+      {"type": "heading", "text": "정한 것"},
+      {"type": "table", "header": ["안건", "정한 것", "맡은 사람", "기한"], "widths_mm": [36, 78, 28, 28], "rows": [["수행평가", "프로젝트 60%, 서술형 40%", "교사 A", "4. 9.(금)"], ["채점 기준", "문항마다 부분 점수를 둔다", "교사 B", "4. 16.(금)"], ["헤드셋", "고장 난 4개를 한꺼번에 맡긴다", "교사 C", "4. 23.(금)"]]},
+      {"type": "summary", "title": "나눈 이야기", "text": "작품을 만드는 시간이 모자라 차시를 하나 늘리기로 했다.\n다음 협의회에서 첫 결과를 함께 본다."},
+      {"type": "paragraph", "text": "확인  교과 부장  (서명)"}
+    ]
+  }},
+  "log": {"name": "상담 일지", "plan": {
+    "schemaVersion": "hwpx.document_plan.v1",
+    "title": "학생 상담 일지",
+    "metadata": {"date": "2027학년도\n1학기", "organization": "2학년"},
+    "design": {"layout": "standard", "palette": "mono", "font_pack": "hancom_sans"},
+    "blocks": [
+      {"type": "table", "header": ["항목", "내용", "항목", "내용"], "widths_mm": "auto", "rows": [["상담 날짜", "2027. 4. 12.(월)", "시간", "16:00~16:30"], ["장소", "상담실", "상담 교사", "담임"], ["주제", "진로와 선택 과목", "", ""]]},
+      {"type": "summary", "title": "상담 내용", "text": "게임 만드는 일에 관심이 있어 정보 과목을 더 듣고 싶어 한다.\n수학이 어렵다고 느껴 걱정하고 있다."},
+      {"type": "summary", "title": "정한 것", "text": "선택 과목 안내서를 읽고 두 과목을 골라 온다.\n방과 후 수학 교실을 한 달 다녀 본다."},
+      {"type": "summary", "title": "다음 상담", "text": "4월 26일(월) 16:00, 고른 과목을 함께 본다."},
+      {"type": "paragraph", "text": "상담 교사  (서명)"}
+    ]
+  }},
+  "rubric": {"name": "채점 기준표", "plan": {
+    "schemaVersion": "hwpx.document_plan.v1",
+    "title": "수행평가 채점 기준표",
+    "metadata": {"date": "2027학년도\n1학기", "organization": "정보\n2학년"},
+    "design": {"layout": "standard", "palette": "mono", "font_pack": "hancom_sans"},
+    "blocks": [
+      {"type": "table", "header": ["항목", "내용", "항목", "내용"], "widths_mm": "auto", "rows": [["과목", "정보", "영역", "자료 구조"], ["평가 시기", "6월 둘째 주", "만점", "20점"], ["평가 방법", "서술형, 컴퓨터실에서 40분", "", ""]]},
+      {"type": "heading", "text": "문항별 채점 기준"},
+      {"type": "table", "header": ["문항", "평가 요소", "채점 기준", "배점"], "widths_mm": [18, 42, 90, 20], "rows": [["1", "구조 알기", "각 부분의 이름을 모두 바르게 씀", "4"], ["", "", "이름 하나를 잘못 씀", "2"], ["2", "차례 찾기", "찾아가는 차례를 끝까지 바르게 씀", "6"], ["", "", "차례의 앞부분만 바르게 씀", "3"], ["3", "까닭 설명", "견주는 횟수와 높이를 함께 들어 설명함", "10"], ["", "", "둘 가운데 하나만 들어 설명함", "5"], ["합계", "", "", "20"]]},
+      {"type": "heading", "text": "채점할 때 볼 것"},
+      {"type": "bullets", "items": ["낱말이 달라도 뜻이 같으면 맞은 것으로 본다.", "부분 점수는 채점 기준 한 줄 단위로 준다."]},
+      {"type": "summary", "title": "협의 내용", "text": "교과 협의회에서 정한 것을 적는 자리입니다.\n상담 일지의 상담 내용처럼 길게 적는 칸은 이런 모양입니다."},
+      {"type": "paragraph", "text": "확인  교과 부장  (서명)"}
+    ]
+  }},
+  "list": {"name": "점검표", "plan": {
+    "schemaVersion": "hwpx.document_plan.v1",
+    "title": "동아리 준비물 점검표",
+    "metadata": {"date": "2027학년도\n1학기", "organization": "과학 동아리"},
+    "design": {"layout": "standard", "palette": "mono", "font_pack": "hancom_sans"},
+    "blocks": [
+      {"type": "table", "header": ["항목", "내용", "항목", "내용"], "widths_mm": "auto", "rows": [["점검 날짜", "2027. 3. 15.(월)", "점검", "동아리 담당"]]},
+      {"type": "table", "header": ["번호", "물품", "수량", "상태", "비고"], "widths_mm": [18, 62, 24, 30, 36], "rows": [["1", "현미경", "8", "좋음", ""], ["2", "비커 500mL", "24", "좋음", ""], ["3", "알코올램프", "10", "2개 수리", "심지 교체"], ["4", "보안경", "30", "좋음", ""], ["5", "실험 가운", "28", "좋음", "세탁 필요"], ["6", "온도계", "15", "1개 깨짐", "새로 삼"], ["7", "전자저울", "4", "좋음", ""], ["8", "스포이트", "40", "좋음", ""], ["9", "삼각 플라스크", "16", "좋음", ""], ["10", "시험관대", "10", "좋음", ""]]},
+      {"type": "heading", "text": "다음에 할 일"},
+      {"type": "bullets", "items": ["깨진 온도계는 4월 예산으로 산다.", "실험 가운은 학기 말에 한꺼번에 세탁한다."]},
+      {"type": "paragraph", "text": "확인  담당 교사  (서명)"}
+    ]
+  }}
+}

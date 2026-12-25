@@ -4,7 +4,7 @@ import { defineConfig } from 'vitepress'
 
 export default defineConfig({
   lang: 'ko-KR',
-  title: '아테나',
+  title: '아테나 에이전트',
   description: '학생 개인정보는 PC에서 가리고, 학교 일은 AI에게 맡기는 교사용 에이전트',
   cleanUrls: true,
   lastUpdated: true,
@@ -19,9 +19,10 @@ export default defineConfig({
       { text: 'RPP 규격', link: '/RPP' },
       { text: '개발', link: '/구조' },
     ],
+    socialLinks: [{ icon: 'github', link: 'https://github.com/airmang/athena-agent', ariaLabel: '아테나 소스' }],
     sidebar: [
       { text: '시작', items: [
-        { text: '아테나', link: '/' },
+        { text: '첫 화면', link: '/' },
         { text: '소개', link: '/소개' },
         { text: '시작하기', link: '/시작하기' },
         { text: '화면 둘러보기', link: '/화면' },
@@ -43,7 +44,7 @@ export default defineConfig({
         { text: '오늘과 학교 일정', link: '/오늘과-학교-일정' },
         { text: '예약한 일', link: '/예약한-일' },
         { text: '내 도구', link: '/내-도구' },
-        { text: '배운 것과 담당', link: '/배운-것' },
+        { text: '배운 것과 에이전트', link: '/배운-것' },
       ] },
       { text: '설정과 참고', items: [
         { text: 'AI 연결', link: '/AI-연결' },

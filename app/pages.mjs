@@ -5,7 +5,7 @@ export function find(pages, wanted) { // pages: 쪽마다 {number, shown}. 같�
   return at >= 0 ? at : pages.findIndex(p => p.number === wanted)
 }
 export function paging(document) {
-  const pages = [...document.querySelectorAll('.hwpx-preview-page, .slide')]
+  const pages = [...document.querySelectorAll('.hwpx-preview-page, .slide, .leaf')]
   if (pages.length < 2) return
   const labels = pages.map((p, i) => ({number: p.dataset.number ? Number(p.dataset.number) : i + 1, shown: Boolean(p.querySelector('.hwpx-page-number, .hwpx-page-number-text'))}))
   const differ = labels.some((p, i) => p.number !== i + 1), unit = pages[0].matches('.slide') ? '장' : '쪽'
@@ -37,7 +37,7 @@ export function paging(document) {
     event.stopPropagation() // 적는 동안에는 앱 단축키로 보지 않는다
     if (event.key === 'Escape') return input.blur()
     if (event.key !== 'Enter') return
-    const at = /^\d+$/.test(input.value.trim()) ? find(labels, Number(input.value)) : -1
+    const wanted = /^\d+$/.test(input.value.trim()) ? Number(input.value) : -1, at = wanted > Math.max(...labels.map(p => p.number)) ? pages.length - 1 : find(labels, wanted) // 없는 뒤쪽 번호는 마지막 쪽으로 간다
     if (at < 0) return input.select()
     input.blur(); pages[at].scrollIntoView({block: 'start'}); const roll = document.scrollingElement; went = {at, top: roll.scrollTop, size: size(roll)}; look()
   })

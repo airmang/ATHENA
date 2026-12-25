@@ -110,9 +110,9 @@ try {
   // 1b. 앱을 켠 직후처럼 한 번 검산하지 못해도 스스로 다시 해 본다. 자료 폴더를 뒤늦게 만들어 첫 번째만 실패하게 한다
   if (await page.isHidden('#side')) await page.click('#top [data-side=history]')
   await page.locator('#works button', {hasText: '2학년 정보 세특 초안'}).click()
-  await page.waitForFunction(() => document.getElementById('checked').textContent === '검산 못 함')
+  await page.waitForFunction(() => document.getElementById('checked').textContent === '숫자 검산 못 함')
   fs.mkdirSync(path.join(home, 'home/works/00000010/자료'))
-  const rechecked = await page.waitForFunction(() => document.getElementById('checked').textContent.startsWith('검산함'), null, {timeout: 15_000}).then(() => true, () => false)
+  const rechecked = await page.waitForFunction(() => document.getElementById('checked').textContent.startsWith('숫자 검산 ·'), null, {timeout: 15_000}).then(() => true, () => false)
   check('1b. 검산하지 못하면 스스로 한 번 다시 한다', () => assert.ok(rechecked))
 
   // 1c. 캐릭터 그림이 없을 때 일하는 표시가 빈 네모가 아니다
@@ -137,6 +137,9 @@ try {
 
   // 2. 메뉴/설정(.room) 및 설정->AI 연결(body.joining) 시 상단 상태줄(#top)이 유지돼야 한다
   if (await page.isHidden('#side')) await page.click('#top [data-side=history]')
+  const faceAt = () => page.evaluate(() => document.getElementById('athena').checkVisibility({visibilityProperty: true}) && document.getElementById('athena').closest('#side, #top').id)
+  const faces = [await faceAt()]; await page.click('#top [data-side=history]'); faces.push(await faceAt()); await page.click('#top [data-side=history]'); faces.push(await faceAt())
+  check('2. 캐릭터는 왼쪽 목록의 머리에 있고, 목록을 접으면 위 줄로 온다', () => assert.deepEqual(faces, ['side', 'top', 'side']))
   await page.click('#prefs')
   await page.waitForSelector('#settings[open]')
   const topInRoom = await page.evaluate(() => {
@@ -150,9 +153,11 @@ try {
   })
   await page.locator('#settings button', {hasText: '다른 AI 연결하기'}).click()
   await page.waitForSelector('body.joining')
+  const joinFace = await faceAt()
   const topInJoin = await page.evaluate(() => getComputedStyle(document.getElementById('top')).visibility)
   check('2b. 설정에서 AI 연결 진입 시 #top이 투명 소실되지 않는다', () => {
     assert.equal(topInJoin, 'visible', `joining #top visibility=${topInJoin}`)
+    assert.equal(joinFace, 'top') // 목록이 숨는 연결 화면에서도 하는 일이 보인다
   })
   await page.evaluate(() => document.getElementById('logo').click())
   await page.waitForSelector('body:not(.joining)')
@@ -169,14 +174,14 @@ try {
   })
 
   // 3b. 학생 명단의 넣기 칸 안내가 잘리지 않는다
-  if (await page.isHidden('#menu')) await page.click('#foldmenu')
+  await page.click('#foldmenu')
   await page.click('#names')
   const told = await page.evaluate(() => { const box = document.querySelector('#roster form input'), s = getComputedStyle(box), pen = document.createElement('canvas').getContext('2d'); pen.font = `${s.fontSize} ${s.fontFamily}`; return [pen.measureText(box.placeholder).width, box.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)] })
   check('3b. 학생 명단의 넣기 칸 안내가 칸 안에 다 보인다', () => assert.ok(told[0] <= told[1], `글 ${told[0]} > 칸 ${told[1]}`))
   await page.click('#roster .back')
 
   // 4. .room(맡은 일) 폼 입력 중 Ctrl+K를 눌러도 화면이 강제로 닫히지 않아야 한다
-  if (await page.isHidden('#menu')) await page.click('#foldmenu')
+  await page.click('#foldmenu')
   await page.click('#term')
   await page.waitForSelector('#duties[open]')
   await page.fill('#duty', '작성 중인 맡은 일')
@@ -331,7 +336,8 @@ try {
   await page.waitForTimeout(400)
   const narrow = await picks()
   await app.evaluate(({BrowserWindow}) => { const w = BrowserWindow.getAllWindows()[0]; w.setContentSize(1366, 720); w.webContents.setZoomFactor(1) })
-  const emptyFace = await page.evaluate(() => getComputedStyle(document.querySelector('#looks .list > div:nth-child(2) .frame')).backgroundColor)
+  await page.evaluate(() => document.getElementById('agents').click()); await page.waitForSelector('#agentroom[open]') // 담당의 그림은 에이전트 화면에서 정한다
+  const emptyFace = await page.evaluate(() => getComputedStyle(document.querySelector('#agentroom .list .portrait:not(.plain)')).backgroundColor)
   // 화면 글이 읽히기 전에 이미 어두워야 켤 때 하얗게 번쩍이지 않는다
   await page.addInitScript(() => { new MutationObserver((_, seen) => { if (document.body) { window.firstMode = document.documentElement.dataset.mode; seen.disconnect() } }).observe(document, {subtree: true, childList: true}) })
   await page.reload()
@@ -360,6 +366,25 @@ try {
     assert.equal(onDisk.font, 'maruburi')
     assert.deepEqual(persisted, {mode: 'dark', theme: 'oxblood', font: 'maruburi'})
   })
+
+  // 10b. 바뀌지 않은 대화, 하는 일 상자, 이미 쓴 문단은 다시 만들지 않는다. 다시 만들면 긴 대화에서 화면이 멈추고 고른 글이 풀린다
+  await page.evaluate(() => document.getElementById('main').click())
+  await page.waitForSelector('#messages > .message.agent')
+  const main = JSON.parse(fs.readFileSync(path.join(home, 'home/works/main/work.json'), 'utf8'))
+  const tell = async (name, ...args) => { await app.evaluate(({BrowserWindow}, [name, args]) => BrowserWindow.getAllWindows()[0].webContents.send(name, ...args), [name, args]); await page.waitForTimeout(200) }
+  const stays = at => page.evaluate(at => document.querySelector(at)?.kept === true, at), keep = at => page.evaluate(at => { document.querySelector(at).kept = true }, at)
+  await keep('#messages > .message')
+  await page.evaluate(() => document.getElementById('prefs').click()); await page.waitForSelector('#settings[open]'); await page.waitForTimeout(500)
+  const still = await stays('#messages > .message')
+  await page.evaluate(() => document.getElementById('main').click())
+  const step = status => tell('change', {...main, state: 'working', status, steps: ['자료를 읽는 중', status], updated: new Date().toISOString()})
+  await step('표를 만드는 중'); await tell('saying', 'main', '첫 문단입니다.\n\n둘째'); await keep('#messages > .steps'); await keep('#messages > .live > p')
+  await tell('saying', 'main', '첫 문단입니다.\n\n둘째 문단입니다.\n\n- 끝'); await step('답을 쓰는 중')
+  const grown = [await stays('#messages > .steps'), await stays('#messages > .live > p')], wrote = await page.evaluate(() => [document.querySelector('#messages > .steps .on').textContent, ...[...document.querySelectorAll('#messages > .live > :is(p, ul)')].map(n => n.textContent)])
+  await tell('change', {...main, messages: [...main.messages, {who: 'agent', text: '다 했습니다.', at: new Date().toISOString()}], updated: new Date().toISOString()})
+  const ended = [await stays('#messages > .message'), await page.evaluate(() => [...document.querySelectorAll('#messages > .message')].map(n => n.classList.contains('latest-reply')))]
+  await tell('change', main)
+  check('10b. 바뀌지 않은 대화와 이미 쓴 문단은 그대로 두고 달라진 곳만 바꾼다', () => { assert.equal(still, true, '설정을 열었더니 대화를 다시 만듦'); assert.deepEqual(ended, [true, [false, false, true]], '답이 끝나자 앞의 말까지 다시 만듦'); assert.deepEqual(grown, [true, true]); assert.deepEqual(wrote, ['답을 쓰는 중', '첫 문단입니다.', '둘째 문단입니다.', '•끝']) })
 
   // 12. AI가 말로 바꾸려는 설정을 묻는 상자. 뒤쪽은 흉내 내고, 화면이 보내는 답만 본다
   await page.evaluate(() => document.getElementById('logo').click())
@@ -390,8 +415,8 @@ try {
   await page.waitForFunction(() => document.querySelector('#messages .change ins')?.textContent.includes('<b>'))
   const long12 = await page.evaluate(() => { const list = document.querySelector('#messages .change .diff'); return {rolls: list.scrollHeight > list.clientHeight, height: list.clientHeight, tags: list.querySelectorAll('b').length} })
   // 예약은 누르면 "예약 전 확인"이 열리고, 돌아가면 아무것도 보내지 않는다
-  await send('change', {...kept12, changes: [{...soul, id: 'c3', title: '이렇게 예약할까요?', save: '보낼 내용 확인하기', look: {text: '별빛천사 상담 정리', hide: ['별빛천사'], free: []}}]})
-  await page.locator('#messages .change button', {hasText: '보낼 내용 확인하기'}).click()
+  await send('change', {...kept12, changes: [{...soul, id: 'c3', title: '이렇게 예약할까요?', save: '보낼 내용 확인하고 예약하기', look: {text: '별빛천사 상담 정리', hide: ['별빛천사'], free: []}}]})
+  await page.locator('#messages .change button', {hasText: '보낼 내용 확인하고 예약하기'}).click()
   const check12 = page.locator('dialog[aria-label="예약 전 확인"]'); await check12.waitFor()
   const look12 = await check12.locator('.go').textContent(); if (process.env.SHOTS) { await page.waitForTimeout(1500); await page.screenshot({path: path.join(process.env.SHOTS, 'ui-change-look.png')}) }
   const before12 = await app.evaluate(() => globalThis.asked.length); await page.keyboard.press('Escape'); await page.waitForTimeout(200)
@@ -407,11 +432,21 @@ try {
   const asked = await app.evaluate(() => globalThis.asked)
   await send('change', kept12)
   check('12. 설정을 바꿀지 묻는 상자가 지금 글과 바꿀 글을 보이고 답을 보낸다', () => {
-    assert.deepEqual(seen12, {title: soul.title, del: [soul.diff[0].was, soul.diff[2].was], ins: [soul.diff[0].now, soul.diff[1].now], acts: ['저장하기', '하지 않기'], waits: '기다리는 것 4'}) // 물음 하나, 끝내지 못한 일 하나, 규칙과 바꿀 것 하나씩
+    assert.deepEqual(seen12, {title: soul.title, del: [soul.diff[0].was, soul.diff[2].was], ins: [soul.diff[0].now, soul.diff[1].now], acts: ['저장하기', '하지 않기'], waits: '기다림 4'}) // 물음 하나, 끝내지 못한 일 하나, 규칙과 바꿀 것 하나씩
     assert.equal(side12, soul.title); assert.equal(look12, '예약하기'); assert.equal(after12, before12)
     assert.deepEqual(asked, [{id: 'main', ask: 'c1'}, {id: 'main', ask: 'c1', no: true}])
     assert.ok(long12.rolls && long12.height <= 240 && !long12.tags, JSON.stringify(long12))
   })
+
+  // 12-2. 보던 일을 말로 지웠으면 메인 대화로 간다
+  if (await page.isHidden('#works')) await page.click('#top [data-side=history]')
+  await page.locator('#works button', {hasText: '현장체험학습 계획서'}).click(); await page.waitForFunction(() => document.getElementById('main').getAttribute('aria-current') === 'false')
+  await app.evaluate(({ipcMain}) => { const real = ipcMain._invokeHandlers.get('do'); globalThis.realDo = real; ipcMain._invokeHandlers.set('do', async (event, name, args) => { const out = await real(event, name, args); return name === 'list' && Array.isArray(out.ok) ? {...out, ok: out.ok.filter(w => w.id !== '00000009')} : out }) })
+  await send('prefs'); await page.waitForFunction(() => document.getElementById('main').getAttribute('aria-current') === 'true')
+  const gone12 = await page.evaluate(() => ({listed: document.getElementById('works').textContent.includes('현장체험학습 계획서')}))
+  await app.evaluate(({ipcMain}) => ipcMain._invokeHandlers.set('do', globalThis.realDo)); await send('prefs')
+  await page.waitForFunction(() => document.getElementById('works').textContent.includes('현장체험학습 계획서'))
+  check('12-2. 보던 일을 말로 지우면 목록에서 빠지고 메인 대화로 간다', () => assert.equal(gone12.listed, false))
 
   // 13. AI가 화면을 열어 준다. 모르는 이름은 무시하고, 쓰던 것이 있으면 열지 않는다
   await page.evaluate(() => document.getElementById('logo').click())
@@ -436,6 +471,125 @@ try {
   check('13. 이름으로 설정 칸과 왼쪽 메뉴를 열고, 쓰던 글은 닫거나 지우지 않는다', () => {
     assert.deepEqual(missed13, []); assert.deepEqual(still13, [true, '쓰던 말']); assert.deepEqual(kept13, [true, '적던 일', '고치던 말투', true])
   })
+
+  // 14. 연결: 붙여 넣은 설정 글로 칸을 채우고, 여쭌 다음 연결하며, 켜고 끄고 도구를 고르고 지운다. 설정 서버는 fake-links.cjs다
+  await app.evaluate(({dialog}) => { globalThis.asked = []; dialog.showMessageBoxSync = (_, box) => { globalThis.asked.push(`${box.message}\n${box.detail}`); return globalThis.asked.length === 1 ? 0 : 1 } })
+  await page.fill('#duty', ''); await send('pane', 'links'); await page.waitForSelector('#links form', {state: 'visible'})
+  // 읽지 못한 글은 칸을 떠날 때 알리고, 한글뿐인 이름은 주소에서 지어 준다
+  await page.fill('#link-paste', '설정 글이 아닌 말'); await page.focus('#link-name'); await page.waitForFunction(() => /설정을 찾지 못했습니다/.test(document.getElementById('notice').textContent))
+  await page.fill('#link-paste', '"노션": {"serverUrl": "https://mcp.notion.com/mcp"}'); const korean14 = await page.evaluate(() => [document.getElementById('link-name').value, document.getElementById('link-address').value, document.getElementById('notice').textContent])
+  await page.fill('#link-paste', '{"mcpServers": {"Notes": {"url": "https://notes.example/mcp", "headers": {"Authorization": "Bearer good-key"}}}}')
+  const filled14 = await page.evaluate(() => ['paste', 'name', 'address', 'login', 'key'].map(id => document.getElementById(`link-${id}`).value))
+  const idle14 = () => page.waitForFunction(() => !document.querySelector('#links form button').disabled && !document.querySelector('#links .now').textContent, null, {timeout: 60000}), join14 = () => page.click('#links form:not(.tools) .row button')
+  await join14(); await idle14(); const refused14 = await page.evaluate(() => [document.querySelectorAll('#links .list > div').length, document.getElementById('link-name').value])
+  await join14(); await page.waitForSelector('#links .list > div', {timeout: 60000}); await idle14()
+  const row14 = () => page.evaluate(() => document.querySelector('#links .list > div small')?.textContent), joined14 = [await row14(), await page.evaluate(() => ['name', 'address', 'key'].map(id => document.getElementById(`link-${id}`).value).join(''))]
+  const press14 = async name => { await page.locator('#links .list button', {hasText: new RegExp(`^${name}$`)}).click(); await idle14() }
+  await press14('도구 고르기'); await page.locator('#links .tools input').first().uncheck(); await press14('고른 도구만 쓰기'); const picked14 = await row14()
+  await press14('끄기'); const off14 = await row14()
+  await page.selectOption('#link-kind', 'program'); const program14 = await page.evaluate(() => ['link-line', 'link-address'].map(id => document.getElementById(id).checkVisibility()))
+  if (process.env.SHOTS) await page.screenshot({path: path.join(process.env.SHOTS, 'links.png')})
+  await press14('지우기'); const gone14 = await row14(), asked14 = await app.evaluate(() => globalThis.asked)
+  // 로그인 방법을 "없음"으로 두었는데 서비스가 거절하면 브라우저 로그인으로 넘어가고, 안내와 그만두는 단추가 보인다
+  await app.evaluate(({shell}) => { shell.openExternal = async address => { globalThis.went = address } })
+  await page.fill('#link-paste', '{"mcpServers": {"shut-wait": {"url": "https://shut.example/mcp"}}}'); await join14(); await page.waitForSelector('#links .signing', {state: 'visible', timeout: 60000})
+  const signing14 = [await page.textContent('#links .now'), await app.evaluate(() => globalThis.went), await app.evaluate(() => globalThis.asked.length), await page.evaluate(() => { const {top, bottom} = document.querySelector('#links .now').getBoundingClientRect(); return top >= 0 && bottom <= innerHeight })]
+  if (process.env.SHOTS) await page.screenshot({path: path.join(process.env.SHOTS, 'links-login.png')})
+  await page.locator('#links .signing button', {hasText: '그만두기'}).click(); await idle14(); signing14.push(await row14())
+  await page.fill('#find', '커넥터'); const found14 = await page.evaluate(() => document.getElementById('works').textContent); await page.fill('#find', '')
+  check('14. 바깥 서비스를 붙여 넣은 글로 연결하고, 여쭌 다음에만 연결하며, 켜고 끄고 고르고 지운다', () => {
+    assert.deepEqual(korean14.slice(0, 2), ['notion', 'https://mcp.notion.com/mcp']); assert.match(korean14[2], /바꿔 적었습니다\(notion\)/)
+    assert.deepEqual(filled14, ['', 'notes', 'https://notes.example/mcp', 'header', 'good-key'])
+    assert.match(found14, /메뉴와 설정연결/)
+    assert.match(signing14[0], /브라우저가 열리면 로그인/); assert.deepEqual(signing14.slice(1), ['https://login.example/shut-wait', asked14.length + 1, true, 'shut.example · 로그인을 마치지 않아 꺼 둠']) // 한 번만 여쭌다
+    assert.deepEqual(refused14, [0, 'notes']); assert.match(asked14[0], /연결할 곳: notes\.example[^]*PC 밖으로 나갑니다/); assert.doesNotMatch(asked14.join(), /good-key/) // 그대로 두면 연결하지 않고 적은 것은 남는다
+    assert.deepEqual(joined14, ['notes.example · 켜 둠 · 도구 2개 · 키로 연결', '']) // 연결하면 칸을 비운다
+    assert.match(picked14, /도구 2개 가운데 1개 씀/); assert.match(off14, /꺼 둠/); assert.deepEqual(program14, [true, false]); assert.equal(gone14, undefined)
+  })
+
+  // 14. 이 PC에서 프로그램을 돌리는 플러그인이 켜져 있으면 보호를 켠 일과 설정에서 늘 알리고, 이름은 글자로만 보인다
+  const leaky = () => page.evaluate(() => [...document.querySelectorAll('.leaky')].map(p => [p.hidden, p.textContent]))
+  const quiet14 = await leaky()
+  put('engine/plugins/notes/plugin.yaml', 'name: notes\n'); put('engine/config.yaml', 'plugins:\n  enabled: [school-guard]\nmodel: {}\n')
+  // 작은 입력창은 단축키로만 뜬다. 설정을 껐다 켜 다시 걸리는 단축키를 잡아 두고, 플러그인을 끈 목록에 넣기 전과 뒤에 부른다
+  await app.evaluate(({globalShortcut}) => { const real = globalShortcut.register.bind(globalShortcut); globalShortcut.register = (key, go) => { if (key === 'Control+Alt+Space') globalThis.summonQuick = go; return real(key, go) } })
+  for (const quick of [false, true]) await page.evaluate(quick => agent.do('setPrefs', {quick}), quick)
+  const summon14 = async config => { put('engine/config.yaml', config); const [small] = await Promise.all([app.waitForEvent('window'), app.evaluate(() => globalThis.summonQuick())]); await small.waitForTimeout(500); const said = await small.textContent('#guard'); await small.close(); return said }
+  const quick14 = [await summon14('plugins:\n  enabled: [school-guard]\n  disabled:\n    - notes\nmodel: {}\n'), await summon14('plugins:\n  enabled: [school-guard]\nmodel: {}\n')]
+  await send('prefs'); await page.waitForFunction(() => /notes/.test(document.querySelector('#form .leaky').textContent) && !document.querySelector('#form .leaky').hidden)
+  const loud14 = await leaky(); await send('pane', 'plugins'); await page.waitForTimeout(500)
+  check('14. 이 PC에서 프로그램을 돌리는 플러그인이 켜져 있으면 보호 옆과 설정에서 알린다', () => {
+    assert.ok(quiet14.length === 3 && quiet14.every(([hidden]) => hidden)); assert.ok(loud14.every(([hidden, text]) => !hidden && text.includes('(notes)') && text.includes('보장할 수 없습니다')))
+    assert.match(quick14[0], /가려 보냅니다/); assert.match(quick14[1], /보장할 수 없습니다/)
+  })
+
+  {
+  // 14. 긴 대화에서 보이지 않는 말은 자리를 어림해 둔다. 그래도 읽던 말은 다른 일에 갔다 오거나 새 답이 와도 그 자리에 있어야 한다
+  const mine = fs.readdirSync(path.join(home, 'home/works')).filter(id => id !== 'main').map(id => JSON.parse(fs.readFileSync(path.join(home, 'home/works', id, 'work.json'), 'utf8'))).find(w => w.state === 'done')
+  const go = id => page.evaluate(id => document.querySelector(id === 'main' ? '#main' : `#works [data-id="${id}"]`).click(), id).then(() => page.waitForTimeout(300))
+  await go(mine.id)
+  const lines = Array.from({length: 80}, (_, k) => ({who: k % 2 ? 'agent' : 'teacher', text: `${k}번째 말입니다. `.repeat(k % 7 * 20 + 1), at: new Date(Date.now() - (80 - k) * 6e4).toISOString(), ...(k % 2 ? {} : {sent: k + 1})}))
+  const show = messages => app.evaluate(({BrowserWindow}, work) => BrowserWindow.getAllWindows()[0].webContents.send('change', work), {...mine, documents: [], messages, updated: new Date().toISOString()}).then(() => page.waitForTimeout(300))
+  const top = () => page.evaluate(() => { const box = document.getElementById('messages'), at = box.getBoundingClientRect().top, node = [...box.querySelectorAll('.message')].find(n => n.getBoundingClientRect().bottom > at); return [node.textContent.match(/\d+번째/)[0], Math.round(node.getBoundingClientRect().top - at)] })
+  await show(lines)
+  const under = await page.evaluate(() => { const box = document.getElementById('messages'); return Math.round(box.scrollHeight - box.scrollTop - box.clientHeight) })
+  for (const to of [0, 900, 1800, 2700]) { await page.evaluate(to => { document.getElementById('messages').scrollTop = to }, to); await page.waitForTimeout(150) }
+  const reading = await top()
+  await go('main'); await go(mine.id)
+  const returned = await top()
+  await show([...lines, {who: 'agent', text: '새 답입니다. '.repeat(80), at: new Date().toISOString()}])
+  const after = await top()
+  // 위로 굴릴 때 보이는 말이 굴린 만큼만 움직인다
+  const jumps = await page.evaluate(async () => { const box = document.getElementById('messages'), out = []; box.scrollTop = box.scrollHeight; for (let k = 0; k < 60; k++) { const at = box.getBoundingClientRect().top, node = [...box.children].find(n => n.getBoundingClientRect().bottom > at + 150), was = node.getBoundingClientRect().top; box.scrollTop -= 100; await new Promise(r => requestAnimationFrame(() => setTimeout(r, 20))); const moved = node.getBoundingClientRect().top - was; if (Math.abs(moved - 100) > 2) out.push(Math.round(moved)) } return out })
+  check('14. 긴 대화에서 읽던 말이 제자리에 있다', () => { assert.equal(under, 0, '새 말로 가지 않음'); assert.deepEqual(jumps, [], '위로 굴리니 튐'); assert.deepEqual(returned, reading, '다른 일에 갔다 오니 밀림'); assert.deepEqual(after, reading, '새 답이 오니 밀림') })
+  // 말이 모두 위로 지나가고 바뀐 곳 목록만 보일 때도, 읽던 곳이 소식에 맨 아래로 끌려가지 않는다
+  await app.evaluate(({ipcMain}) => { const real = ipcMain._invokeHandlers.get('do'); ipcMain._invokeHandlers.set('do', async (event, name, args) => name === 'view' && args.id === '00000014' ? {ok: {html: '<p>글</p>', spots: {}, version: 2, prior: 1, changes: Array.from({length: 60}, (_, k) => ({before: `전 ${k}`, after: `뒤 ${k}`}))}} : real(event, name, args)) })
+  const listed = {...mine, id: '00000014', title: '바뀐 곳 많은 일', messages: [lines[0]], documents: [{name: '글.hwpx', versions: [1, 2].map(n => ({n, file: `글.hwpx/${n}.hwpx`, hash: '0', at: new Date().toISOString(), note: '초안'}))}]}
+  const news = () => app.evaluate(({BrowserWindow}, work) => BrowserWindow.getAllWindows()[0].webContents.send('change', work), {...listed, updated: new Date().toISOString()}).then(() => page.waitForTimeout(300))
+  await news(); await go('00000014'); await page.waitForFunction(() => document.getElementById('changes').checkVisibility())
+  await page.evaluate(() => { document.querySelectorAll('#talk details').forEach(d => { d.open = true }); document.getElementById('talk').scrollTop = 1e6 }); await page.waitForTimeout(150); await news()
+  const below = () => page.evaluate(() => { const box = document.getElementById('talk'); return Math.round(box.scrollHeight - box.scrollTop - box.clientHeight) })
+  await page.evaluate(() => { document.getElementById('talk').scrollTop -= 500 }); await page.waitForTimeout(150); const list = [await below()]; await news(); list.push(await below())
+  await go('main')
+  check('14b. 바뀐 곳 목록을 읽을 때 소식이 와도 맨 아래로 가지 않는다', () => { assert.ok(list[0] > 400, `목록이 짧음: ${list}`); assert.equal(list[1], list[0]) })
+  }
+  // 15. 스킬 화면에서도 받은 스킬을 넣고, 넣으면 읽고 켤 수 있는 배운 것이 열린다
+  await page.evaluate(() => { document.getElementById('duty').value = '' }); await page.click('#foldmenu'); await page.click('#skills'); await page.waitForSelector('#skillroom[open]')
+  const pack = path.join(home, 'modum.zip')
+  execFileSync('uv', ['run', '--directory', engineDir, 'python', '-c', 'import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], "w") as z: z.writestr("modum/SKILL.md", sys.argv[2])', pack, '---\nname: modum\ndescription: 모둠을 짜는 순서\n---\n\n1. 모둠 수를 묻는다.\n'])
+  if (process.env.SHOTS) await page.screenshot({path: path.join(process.env.SHOTS, 'skillroom.png')})
+  await app.evaluate(({dialog}, file) => { dialog.showOpenDialog = async () => ({filePaths: [file]}) }, pack)
+  await page.click('#skillroom .take'); const took15 = await page.waitForFunction(() => document.getElementById('memory').open && /꺼 둔 채로/.test(document.getElementById('notice').textContent), null, {timeout: 15000}).then(() => page.evaluate(() => [document.getElementById('skillroom').open, document.querySelector('#memory article').textContent, document.getElementById('notice').checkVisibility() && document.getElementById('notice').textContent]), error => [String(error)])
+  if (process.env.SHOTS) await page.screenshot({path: path.join(process.env.SHOTS, 'skill-taken.png')})
+  check('15. 스킬 화면에서 받은 스킬을 넣으면 배운 것에서 그 스킬이 열린다', () => { assert.equal(took15[0], false, took15[0]); assert.match(took15[1], /모둠 수를 묻는다/); assert.match(took15[2], /꺼 둔 채로 넣었습니다/) })
+
+  {
+  // 14. 긴 한글 문서. 엔진의 그림만 흉내 내고, 보이는 쪽만 그려도 찾기와 쪽 이동이 제자리로 가는지 본다
+  await app.evaluate(({ipcMain}) => {
+    const real = ipcMain._invokeHandlers.get('do'), line = (n, k) => `<div data-spot="${n}.${k}" class="hwpx-engine-line" style="position:absolute;top:${k * 5}mm">${n}쪽의 ${k}번째 줄${n === 47 && k === 40 ? ' 찾을말' : ''}</div>`
+    const pages = name => Array.from({length: 60}, (_, n) => `<section class="hwpx-preview-page hwpx-engine-page" style="width:210mm;margin:0 auto 10mm"><div class="hwpx-engine-canvas" style="position:relative;height:297mm">${Array.from({length: 50}, (_, k) => line(n + 1, k + 1)).join('')}${n === 2 ? '<div class="hwpx-engine-table" style="position:absolute;left:30mm;top:9mm;width:264mm;height:9mm"></div>' : ''}</div></section>`).join('') + `<i id="${name === '긴 글.hwpx' ? 'one' : 'two'}"></i>`
+    ipcMain._invokeHandlers.set('do', async (event, name, args) => name === 'view' && args.id === '00000012' ? {ok: {html: `<!doctype html><html><body>${pages(args.name)}</body></html>`, spots: {}, version: 1}} : real(event, name, args))
+  })
+  await send('change', {...kept12, id: '00000012', title: '긴 문서', messages: [], documents: ['긴 글.hwpx', '다른 글.hwpx'].map(name => ({name, versions: [{n: 1, file: `${name}/1.hwpx`, hash: '0', at: now, note: '초안'}]}))})
+  await page.locator('#works button', {hasText: '긴 문서'}).click()
+  const paged14 = id => page.waitForFunction(id => { const f = document.getElementById('page'); return f.dataset.at && !f.hidden && f.contentDocument.getElementById(id) }, id)
+  await paged14('one')
+  const far14 = () => page.evaluate(() => { const d = document.getElementById('page').contentDocument, high = d.defaultView.innerHeight; return {drawn: [...d.querySelectorAll('.hwpx-engine-line')].filter(n => n.checkVisibility({contentVisibilityAuto: true})).length, tall: d.scrollingElement.scrollHeight, over: d.scrollingElement.scrollWidth > d.scrollingElement.clientWidth, seen: [...d.querySelectorAll('.hwpx-engine-line')].filter(n => { const b = n.getBoundingClientRect(); return b.top >= 0 && b.bottom <= high }).map(n => n.dataset.spot)} })
+  const first14 = await far14()
+  await page.evaluate(() => { const box = document.getElementById('page').contentDocument.querySelector('.where input'); box.value = '40'; box.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})) })
+  await page.waitForTimeout(300); const jump14 = await far14()
+  await page.click('#seeker'); await page.fill('#seekword', '찾을말'); await page.waitForTimeout(1500); const found14 = await far14()
+  await page.keyboard.press('Escape')
+  // 앞 문서는 새 문서를 다 읽을 때까지 감춘 채로 둔다
+  await page.evaluate(() => { const f = document.getElementById('page'); window.old14 = []; new MutationObserver(() => { if (!f.hidden) window.old14.push(Boolean(f.contentDocument.getElementById('one'))) }).observe(f, {attributes: true, attributeFilter: ['hidden']}) })
+  await page.locator('#tabs button', {hasText: '다른'}).click(); await paged14('two')
+  const old14 = await page.evaluate(() => window.old14)
+  check('14. 긴 한글 문서는 보이는 쪽만 그리고, 쪽 이동과 찾기는 제자리로 간다', () => {
+    assert.ok(first14.drawn < 1000, `그린 줄이 많음: ${first14.drawn}`)
+    assert.equal(jump14.seen[0], '40.1'); assert.ok(found14.seen.includes('47.40'), `찾은 곳이 보이지 않음: ${found14.seen}`)
+    assert.equal(jump14.over, true, '종이보다 넓은 표를 옆으로 굴려 볼 수 없음'); assert.equal(jump14.tall, first14.tall); assert.equal(found14.tall, first14.tall); assert.deepEqual(old14, [false])
+  })
+  }
 
   // 11. Windows 통합 타이틀바에서 오른쪽 위 창 단추(— □ ×)와 찾기(#seeker)가 겹치지 않는다
   if (process.platform === 'win32') {

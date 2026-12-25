@@ -8,7 +8,7 @@ npm.cmd run dev --prefix docs     # 고치면서 보기
 npm.cmd run build --prefix docs   # docs/.vitepress/dist 에 사이트 만들기
 ```
 
-글을 더하면 `.vitepress/config.mjs`의 `sidebar`에 한 줄을 넣습니다. 저장소가 비공개인 동안 사이트 밖 저장소 파일은 링크로 잇지 않고 `기준.md`처럼 이름만 적습니다.
+글을 더하면 `.vitepress/config.mjs`의 `sidebar`에 한 줄을 넣습니다. 사이트 밖 저장소 파일은 링크로 잇지 않고 `기준.md`처럼 이름만 적습니다.
 
 ## 올리기 (Cloudflare 계정이 있는 PC에서)
 

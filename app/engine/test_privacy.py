@@ -11,16 +11,19 @@ from contextlib import contextmanager
 from copy import deepcopy
 from html import unescape
 from pathlib import Path
+from unicodedata import normalize
 from unittest.mock import Mock
+from urllib.parse import quote
 
 import pytest
 from hwpx import HwpxDocument
 from openpyxl import Workbook, load_workbook
+from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 from pptx import Presentation
 
 import privacy
-from edit import EditError, _nodes
+from edit import _nodes
 from spots import own_text
 
 
@@ -87,6 +90,65 @@ def masked(*texts, tables=()):
     book.taken = "".join(texts).replace(" ", "")
     privacy.find(book, list(texts), list(tables))
     return book, [book.mask(t) for t in texts]
+
+
+def _looks(monkeypatch, owner, name, run):
+    """run을 도는 동안 owner.name을 몇 번 불렀는지."""
+    count, real = [], getattr(owner, name)
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, name, lambda *a, **k: count.append(1) or real(*a, **k))
+        run()
+    return len(count)
+
+
+def test_표의_줄이_늘어도_글_전체를_훑는_횟수는_늘지_않는다(monkeypatch):
+    """줄마다 글 전체를 다시 훑으면 줄이 두 배일 때 시간이 네 배가 된다. 시간은 흔들리므로 훑은 횟수를 센다."""
+    def read(names, group):
+        names.chances[:] = 0
+        for m in re.finditer("김민준|이서연|박", names.text):
+            names.chances[m.start():m.end()] = 0.9
+            names.starts.add(m.start())
+    monkeypatch.setattr(privacy.ner.Names, "_read", read)
+    text = lambda rows: "\n".join(f"{n}  {name}  박 선생님 상담" for n in range(rows // 2) for name in ("김민준", "이서연"))
+    for owner, name in ((privacy.ner.Names, "_spots"), (privacy.ner.Names, "mostly"), (privacy, "_family")):
+        few, many = (_looks(monkeypatch, owner, name, lambda: privacy.find(privacy.Book(), [text(rows)], [])) for rows in (20, 200))
+        assert few and many == few, name
+
+
+def test_머리글_같은_말이_줄마다_있어도_아래_칸은_한_번만_센다(monkeypatch):
+    monkeypatch.setattr(privacy.ner.Names, "_read", lambda names, group: names.chances.fill(0))
+    grid = lambda rows: [["번호", "관계", "점수"], *([n, ("학생", "보호자")[n % 2], 80] for n in range(rows))]
+    few, many = (_looks(monkeypatch, privacy.ner.Names, "chance", lambda: privacy.find(privacy.Book(), [], [grid(rows)])) for rows in (20, 200))
+    assert few and many < few * 20  # 줄이 열 배일 때 하나씩 세면 열 배, 줄마다 끝까지 세면 백 배다
+
+
+def test_이름표에_더할_때마다_자료를_처음부터_훑지_않는다():
+    class Text(str):
+        looked = 0
+
+        def __contains__(self, word):
+            Text.looked += 1
+            return super().__contains__(word)
+
+    book = privacy.Book()
+    book.taken = Text("원래 적힌 [학생2]와 [학생이름3]")
+    for name in ("김민준", "이서연", "박하늘"):
+        book.add(name, "이름")
+    assert [p["fake"] for p in book.pairs] == ["[학생1]", "[학생4]", "[학생5]"] and not Text.looked
+    book.taken = "새 자료의 [학생6]"
+    book.add("최유진", "이름")
+    assert book.pairs[-1]["fake"] == "[학생7]"
+
+
+def test_짧은_이름이_많아도_가리는_규칙이_이름마다_길어지지_않는다():
+    book = privacy.Book()
+    for a in "가나다라마바사아자차":
+        for b in "준연우민":
+            book.add(f"김{a}{b}", "이름")
+    book.link_given()
+    given = [p["real"] for p in book.pairs if p.get("given")]
+    assert len(given) == 40 and book._mask().pattern.count(privacy.AFTER) <= 10  # 첫 글자마다 한 번
+    assert all(book.mask(f"{word}이가 옴") != f"{word}이가 옴" and book.mask(f"새{word}판") == f"새{word}판" for word in given)
 
 
 def test_같은_사람은_한_가명이고_조사를_맞춰_되돌린다():
@@ -206,11 +268,27 @@ def test_이름_모델이_여러_글을_한꺼번에_받아도_결과를_섞지_
 
     tokenizer, model = ner._model()
     ids = np.array([tokenizer.encode(word).ids for word in ("병결", "김민준")], dtype=np.int64)
-    logits = model.run(None, {"input_ids": ids, "attention_mask": np.ones_like(ids)})[0]
+    logits = model.run(None, {"input_ids": ids})[0]
     assert logits.shape[:2] == ids.shape
     exp = np.exp(logits - logits.max(axis=-1, keepdims=True))
     names = (exp / exp.sum(axis=-1, keepdims=True))[:, 1:-1, ner.BEGIN:ner.INSIDE + 1].sum(axis=-1)
     assert names[0].max() < privacy.SURE <= names[1].min()
+
+
+def test_이름_모델은_어느_CPU에서나_정확한_정수_곱을_쓴다():
+    """VNNI가 없는 CPU의 빠른 곱은 큰 값에서 답이 잘린다. _model이 그것을 알아채지 못하면 이런 CPU에서 떨어진다."""
+    import numpy as np
+    import onnxruntime
+    import ner
+
+    options = onnxruntime.SessionOptions()
+    options.add_session_config_entry("session.x64quantprecision", "1")
+    options.add_session_config_entry("mlas.disable_kleidiai", "1")
+    exact = onnxruntime.InferenceSession(str(ner.HERE / "model.onnx"), options, providers=["CPUExecutionProvider"])
+    tokenizer, model = ner._model()
+    for text in ("제출자: 한지후 (인)", "3학년 2반 박도윤, 최하린 결석. 담임 정우진"):
+        ids = np.array([tokenizer.encode(text).ids])
+        assert np.array_equal(model.run(None, {"input_ids": ids})[0], exact.run(None, {"input_ids": ids})[0])
 
 
 def test_가명은_더_긴_가명을_깨지_않는다():
@@ -323,7 +401,8 @@ def test_바탕쪽과_그림_설명과_메모_쓴_사람에만_있는_이름도_
     HwpxDocument.new().save(str(tmp_path / "빈.hwpx"))
     note = ('<hp:shapeComment>그림입니다. 원본 그림의 이름: 담임 노은결.jpg</hp:shapeComment>'
             '<hp:stringParam name="Command">MEMO/65535/1/0/0/도예린/;</hp:stringParam><hp:stringParam name="Author">도예린</hp:stringParam>'
-            '<hp:fieldBegin id="1" type="CLICK_HERE" name="담임 교사: 마채원"><hp:stringParam name="Direction">담임 교사: 류태경</hp:stringParam></hp:fieldBegin><hp:fieldBegin id="2" type="CLICK_HERE" name="20315"></hp:fieldBegin>')
+            '<hp:fieldBegin id="1" type="CLICK_HERE" name="담임 교사: 마채원"><hp:stringParam name="Direction">담임 교사: 류태경</hp:stringParam></hp:fieldBegin><hp:fieldBegin id="2" type="CLICK_HERE" name="20315"></hp:fieldBegin>'
+            '<hp:textart text="담임 교사: 서도현"><hp:textartPr fontName="함초롬돋움" fontStyle="보통"/></hp:textart><hp:dutmal><hp:subText>담임 교사: 한지호</hp:subText></hp:dutmal><hp:bookmark name="담임 교사: 윤서연"/>')
     with zipfile.ZipFile(tmp_path / "빈.hwpx") as old, zipfile.ZipFile(source, "w") as new:
         for info in old.infolist():
             part = old.read(info)
@@ -332,7 +411,8 @@ def test_바탕쪽과_그림_설명과_메모_쓴_사람에만_있는_이름도_
     out = privacy.send(str(tmp_path / "이름표.json"), True, {}, [{"path": str(source), "name": "원본.hwpx", "folder": str(room)}])
     with zipfile.ZipFile(room / out["files"][0]["name"]) as copy:
         whole = "".join(copy.read(n).decode("utf-8") for n in copy.namelist() if n.endswith(".xml"))
-    assert [word for word in ("노은결", "도예린", "마채원", "류태경", "맹하랑", "010-1234-5678", "30417") if word in whole] == []
+    assert [word for word in ("노은결", "도예린", "마채원", "류태경", "서도현", "한지호", "윤서연", "맹하랑", "010-1234-5678", "30417") if word in whole] == []
+    assert 'fontName="함초롬돋움" fontStyle="보통"' in whole  # 글꼴은 이름이 아니다
     assert "그림입니다. 원본 그림의 이름" in whole
 
 
@@ -433,6 +513,29 @@ def test_글_속_유니코드_표기도_풀어서_바꾼다(tmp_path):
     (tmp_path / "a.txt").write_text(r'{"본문": "\uae40\ubbfc\uc900 학생"}', encoding="utf-8")
     out = privacy.send(str(tmp_path / "b"), True, {}, [{"path": str(tmp_path / "a.txt"), "name": "a.txt", "folder": str(tmp_path / "자료")}])
     assert "[학생1]" in out["files"][0]["text"] and "uae40" not in (tmp_path / "자료" / "a.txt").read_text(encoding="utf-8")
+    # 교사가 붙여 넣은 웹쪽의 원본도 같다
+    out = privacy.send(str(tmp_path / "b"), True, {"text": r"\uae40\ubbfc\uc900 학생과 &#44608;&#48124;&#51456; 학생"}, [])
+    assert out["texts"]["text"] == "[학생1] 학생과 [학생1] 학생"
+
+
+def test_접어_적은_달력과_문자_참조로_벌린_번호도_가린다(tmp_path):
+    event = "DESCRIPTION:김민준 학생 보호자 010-4527-2796 상담"
+    cuts = [event.encode()[:n] + b"\r\n " + event.encode()[n:] for n in range(12, len(event.encode()))]  # 한 글자의 가운데에서도 접힌다
+    for n, cut in enumerate(cuts):
+        (tmp_path / f"{n}.ics").write_bytes(b"BEGIN:VEVENT\r\n" + cut + b"\r\nEND:VEVENT\r\n")
+    (tmp_path / "a.html").write_text("<p>김&nbsp;민&#160;준 학생 010&#45;4527&#x2D;2796, 010&nbsp;4527&nbsp;2796, 02)&nbsp;2234-2796, 010&nbsp;-&nbsp;4527&nbsp;-&nbsp;2796</p>", encoding="utf-8")
+    names = [f"{n}.ics" for n in range(len(cuts))] + ["a.html"]
+    out = privacy.send(str(tmp_path / "b"), True, {"text": "김민준 학생"}, [{"path": str(tmp_path / name), "name": name, "folder": str(tmp_path / "자료")} for name in names])
+    for file in out["files"]:
+        placed = (tmp_path / "자료" / file["name"]).read_text(encoding="utf-8")
+        assert "[학생" in placed and "[전화" in placed and "2796" not in placed and "민" not in placed, placed
+    # 연락처는 한 글자의 가운데에서 접혀도 읽고, 코드에 적은 문자 참조는 그대로 돌려준다
+    for n in range(12, 30):
+        (tmp_path / "a.vcf").write_bytes(b"BEGIN:VCARD\r\n" + event.encode()[:n] + b"\r\n " + event.encode()[n:] + b"\r\nEND:VCARD\r\n")
+        assert "김민준 학생" in "\n".join(privacy._extract(".vcf", "a.vcf", (tmp_path / "a.vcf").read_bytes())[0])
+    code = 'const 담임 = "[학생1]"; s.replace(/&nbsp;/g, " ").replace(/&#45;/g, "-") + "&#48;" + "x-&nbsp;("'
+    (tmp_path / "a.js").write_text(code, encoding="utf-8")
+    assert privacy.convert(tmp_path / "a.js", lambda text: text.replace("[학생1]", "김민준"), final=True).decode() == code.replace("[학생1]", "김민준")
 
 
 def test_서연이는_이서연과_같은_사람이다():
@@ -597,7 +700,7 @@ def test_학교_안_AI는_보태기만_하고_학교_밖으로는_보내지_않�
     monkeypatch.setattr(local, "_checked", {})
     assert "연결하지 못했습니다" in privacy.more(privacy.Book(), [text], [])
     monkeypatch.setenv("SCHOOL_LLM_URL", "http://8.8.8.8/v1")
-    assert privacy.more(privacy.Book(), [text], []) == "학교 안 주소가 아닙니다"
+    assert privacy.more(privacy.Book(), [text], []) == "학교 안 주소가 아닙니다. 서버를 맡은 분께 학교 안에서 쓰는 주소를 물어봐 주세요"
     monkeypatch.delenv("SCHOOL_LLM_URL")
     assert privacy.more(privacy.Book(), [text], []) == "off"
 
@@ -843,6 +946,32 @@ def test_이름_바로_뒤의_오래된_날짜는_생일로_본다():
     assert f"{this}.03.04 전입" in new and "1/2/3" in new and "9.5/10 점" in new
 
 
+def test_이름_앞뒤에_날짜만_적힌_생일을_가린다():
+    for birth in ("김하늘(09.3.4)", "김하늘 09. 03. 04.", "김하늘 09/03/04", "김하늘 - 2009.3.4", "김하늘（2009.03.04）", "김하늘　2009．03．04", "김하늘 어머니(1978. 3. 4.)",
+                  "김하늘(여, 2009-3-4)", "김하늘 10203 2009.3.4", "10203\t김하늘\t남\t2009.3.4", "김하늘(1학년 2반, 2009.03.04.)", "김하늘 09.3.4생",
+                  "김하늘 2009.3.4에 태어남", "김하늘 2009-03-04로 등록됨", "김하늘 | 2009-03-04 00:00:00",
+                  "2009.03.04. 김하늘", "2009-03-04\t김하늘\t남", "1. 2009년 3월 4일 김하늘 학생", "| 2009.03.04 | 김하늘 |"):
+        assert "[생년월일" in masked(birth)[1][0], birth
+
+
+def test_이름_곁의_다른_날짜는_생일로_보지_않는다():
+    for plain in ("홍길동 2015.3.1.자 발령", "이서준 2017.3.1. ~ 2018.2.28.", "윤동주 1917.12.30", "김하늘 상담일 2019.5.2", "김하늘 2019.5.2 09:30", "김하늘 10.5.8",
+                  "2019.5.2 김하늘 상담", "2019.5.2 김하늘 학생 상담", "2019.5.2 김하늘이 결석했다.", "2019. 5. 2. 김하늘 외 3명", "작성일: 2019.05.02 / 홍길동", "수상일 2019.5.2 김하늘", "2019. 3. 4.\n홍길동", "2026.03.04 김하늘"):
+        assert "[생년월일" not in masked(plain)[1][0], plain
+
+
+def test_머리글_없는_표는_이름_옆_날짜를_생일로_보고_머리글이_있으면_그_머리글의_날짜로_본다():
+    def births(*rows):
+        return {p["real"] for p in masked(*(" | ".join(map(str, row)) for row in rows), tables=[[list(row) for row in rows]])[0].pairs if p["kind"] == "생년월일"}
+    assert {p["real"] for p in masked(tables=[[[1, "김하늘", "남", "2009-03-04"], [2, "이서준", "남", "2009-11-20"]]])[0].pairs if p["kind"] == "생년월일"} == {"2009-03-04", "2009-11-20"}
+    assert births(("2009.03.04", "김하늘"), ("2009.11.20", "이서준")) == {"2009.03.04", "2009.11.20"}
+    assert births(("이름", "임용일"), ("홍길동", "2012-03-01"), ("박도윤", "2015-03-01")) == set()
+    assert births(("수상일", "이름"), ("2019.05.02.", "김하늘"), ("2018.05.02.", "이서준")) == set()
+    for head in ("비고", "인적사항", "미상"):  # 무슨 날짜인지 말하지 않는 머리글이거나 머리글 없는 표의 첫 값이다
+        assert births(("이름", head), ("김하늘", "2009.03.04"), ("이서준", "2009.11.20")) == {"2009.03.04", "2009.11.20"}
+    assert births(("이름", "특기사항"), ("김하늘", "이서준(2009.3.4)과 친함"), ("박도윤", "")) == {"2009.3.4"}
+
+
 def test_날짜_서식인_생년월일_칸도_가린다(tmp_path):
     from datetime import datetime
     from openpyxl import Workbook, load_workbook
@@ -1048,7 +1177,7 @@ def test_다른_대화가_아는_짧은_이름은_학교_안_AI에_묻기_전에
 
 
 def test_again_masks_numbers_in_json(tmp_path):
-    """놓인 설정 json에 숫자로 적힌 학번도 다시 가린다(Codex 교차검토 12-20)."""
+    """놓인 설정 json에 숫자로 적힌 학번도 다시 가린다."""
     book = privacy.Book(tmp_path / "book.json")
     book.add("20201", "학번")
     book.save()
@@ -1088,7 +1217,7 @@ def test_호칭_없이_모델만_본_두_글자_이름은_애매하다고_알린
 
 
 def test_hex_id_is_not_student_number():
-    """일 번호(16진수 8자리)가 학번 꼴 숫자로 시작해도 학번으로 보지 않는다(PR 60 CI에서 드물게 떨어지던 원인)."""
+    """일 번호(16진수 8자리)가 학번 꼴 숫자로 시작해도 학번으로 보지 않는다. 번호는 무작위라 이 시험이 없으면 드물게만 드러난다."""
     book = privacy.Book()
     privacy.find(book, ["11206b92 | 상담 | 명단 정리 | 끝남"], [])
     assert not [p for p in book.pairs if p["kind"] == "학번"]
@@ -1301,6 +1430,7 @@ def test_엑셀은_칸이_아닌_곳에만_적힌_이름도_찾아_가린다(tmp
     choose = DataValidation(type="list", formula1='"김서준,이도윤,박시우"', prompt="담당 한지민 선생님께 문의")
     choose.add("C1")
     sheet.add_data_validation(choose)
+    book.defined_names["오하늘"] = DefinedName("오하늘", attr_text="Sheet!$A$1")  # 칸에 붙인 이름
     path = tmp_path / "점수.xlsx"
     book.save(path)
     main = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
@@ -1308,7 +1438,7 @@ def test_엑셀은_칸이_아닌_곳에만_적힌_이름도_찾아_가린다(tmp
         "xl/threadedComments/threadedComment1.xml": '<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"><threadedComment ref="A1"><text>학생 서지훈 결석 상담</text></threadedComment></ThreadedComments>',
         "xl/externalLinks/externalLink1.xml": f'<externalLink {main}><externalBook><sheetDataSet><sheetData sheetId="0"><row r="1"><cell r="A1" t="str"><v>학생 윤서연</v></cell></row></sheetData></sheetDataSet></externalBook></externalLink>',
         "xl/pivotCache/pivotCacheDefinition1.xml": f'<pivotCacheDefinition {main}><cacheFields><cacheField name="이름"><sharedItems><s v="강민서"/></sharedItems></cacheField></cacheFields></pivotCacheDefinition>'})
-    copy = _sent(tmp_path, path, ["최민재", "010-0000-4444", "010-0000-5555", "정하윤", "김서준", "이도윤", "박시우", "한지민", "서지훈", "윤서연", "강민서"])
+    copy = _sent(tmp_path, path, ["최민재", "010-0000-4444", "010-0000-5555", "정하윤", "김서준", "이도윤", "박시우", "한지민", "서지훈", "윤서연", "강민서", "오하늘"])
     assert '"맑은 고딕,보통"&10' in copy  # 머리글의 모양은 그대로
 
 
@@ -1337,21 +1467,507 @@ def test_발표_자료는_쪽이_아닌_곳에만_적힌_이름도_찾아_가린
     assert "민재 선생님" not in copy
 
 
-def test_머리글이_번호인_열의_학번도_이름_옆이면_가린다():
-    rows = [[20208, "김하늘", 91], [20215, "이서준", 92], [20221, "박지우", 93]]
-    for head in ([["번호", "이름", "합계"]], [["2학년 2반 성적"], ["번호", "이름", "합계"]], []):
-        book, _ = masked(tables=[[*head, *rows, [None, "합계", 276]]])
-        assert {p["real"] for p in book.pairs if p["kind"] == "학번"} == {"20208", "20215", "20221"}, head
-    for table in ([["학년반\n번호(5자리)", "성별", "이름"], *([n, "여", name] for n, name, _ in rows)], [["번호", "이름"], *(row[:2] for row in rows), [25, "김하늘"]],
-                  [*rows, [None, "박지우", 93]]):  # 다른 열이 사이에 있어도, 아래에 다른 표가 이어져도, 번호가 빈 줄이 있어도
-        assert {p["real"] for p in masked(tables=[table])[0].pairs if p["kind"] == "학번"} == {"20208", "20215", "20221"}, table
-    money, _ = masked(tables=[[["김하늘", 10120], ["이서준", 11230], ["박지우", 12340], ["합계", 33690]]])
-    assert not [p for p in money.pairs if p["kind"] == "학번"]
-    twice, _ = masked(tables=[[["번호", "이름", "과목"], *([a, b, "국어"] for a, b, _ in rows), *([a, b, "수학"] for a, b, _ in rows)]])
-    assert sum(p["kind"] == "학번" for p in twice.pairs) == 3
-    for side in ([1, 2, 3], [12000, 15000, 30000], [20110, 20110, 20215]):  # 출석번호, 금액, 사람이 달라도 같은 수
-        book, _ = masked(tables=[[["번호", "이름"], *([n, name] for n, (_, name, _) in zip(side, rows))]])
-        assert not [p for p in book.pairs if p["kind"] == "학번"], side
+def _found(text: str, source: str = "말") -> dict[str, str]:
+    """이 글에서 찾은 사람과 그 구실."""
+    book = privacy.Book()
+    privacy.find(book, [text], [], ([source], []))
+    return {p["real"]: p["kind"] for p in book.pairs if p["kind"] in privacy.PERSON}
+
+
+@pytest.mark.parametrize("source", ["말", "앱"])
+@pytest.mark.parametrize("text", [
+    "예산 지원이 부족합니다. 맞춤형 지원이 필요한 곳이 많습니다. 지원이 학생들에게 고르게 돌아가도록 합니다. 학습지원이 중요합니다.",
+    "학교에서는 이해를 꾸준히 살핀다.\n이해가 학생에게 필요하다.\n교육청의 이해가 확정되었습니다.",
+])
+def test_다른_자리에서는_이름_같지_않은_말을_호칭_앞에_한_번_나왔다고_모두_가리지_않는다(text, source):
+    assert _found(text, source) == {}
+
+
+@pytest.mark.parametrize("text, name", [
+    ("친구들과 권혁은이 함께 청소했다. 권혁은 학생이 발표했다. 권혁은이 오늘 결석했다.", "권혁은"),
+    ("하나 학생이 오늘도 지각함. 하나가 요즘 늦잠을 잔다. 하나는 다음 주부터 일찍 온다.", "하나"),
+    ("이사랑 선생님께서 자료를 주심. 이사랑의 자료는 좋다.", "이사랑"),
+    ("박찬의 어머니와 통화함. 박찬의가 오늘 결석했다. 박찬의의 태도가 좋아졌다.", "박찬의"),
+])
+def test_낮게_본_드문_이름도_호칭_앞에_나오면_가린다(text, name):
+    assert name in _found(text, "앱")
+
+
+@pytest.mark.parametrize("known, text, name", [
+    ("봉시네", "담임 이름도 틀렸어. 교정지엔 (봉시네)인데 봉시내가 맞아. 표에 한 줄 더 넣어 줘.", "봉시내"),
+    ("모아즌", "모아즌이 아니라 모아진이야. 고쳐 줘", "모아진"),
+])
+def test_교사가_틀린_이름을_바로잡아_친_말의_맞는_이름도_가린다(known, text, name):
+    book = _names(known)
+    privacy.find(book, [text], [], (["말"], []))
+    assert name in {p["real"] for p in book.pairs} and name not in book.mask(text)
+
+
+def test_상_이름_칸의_상은_사람이_아니다():
+    prizes = ["지우개상", "반올림상", "정리왕상", "길잡이상", "손편지상", "용기상"]
+    people = ["갈온새", "감해율", "견다미", "경로아", "계하늘", "금나리"]
+    grid = [["번호", "이름", "상 이름"], *([n, *row] for n, row in enumerate(zip(people, prizes), 1))]
+    book = privacy.Book()
+    privacy.find(book, [], [grid])
+    assert {p["real"] for p in book.pairs} == set(people)
+    book = privacy.Book()
+    privacy.find(book, [], [[["대상 이름", "비고"], ["경로아", "결석"]]])  # 도움을 받는 대상은 사람이다
+    assert {p["real"] for p in book.pairs} == {"경로아"}
+
+
+def test_마침표_없이_줄_끝에_적은_ㅁ으로_끝나는_이름을_가린다():
+    assert _found("학급 대표로 김예림\n부대표로 박재범", "앱").keys() == {"김예림", "박재범"}
+    assert _found("발표를 맡은 모둠장이 예림\n", "앱").keys() == {"예림"}
+
+
+@pytest.mark.parametrize("text, name", [
+    ("학급 대표로 예림\n부대표로 지호", "예림"), ("1모둠 발표자로 보람\n2모둠 발표자로 지호", "보람"), ("학급 대표로 유림\n", "유림"),
+    ("학급 대표로 김예림.", "김예림"), ("담임이 반장을 박재범.", "박재범"), ("발표자로 다솜.", "다솜"),
+])
+def test_맡은_자리_뒤에_적은_ㅁ으로_끝나는_이름은_줄이나_문장_끝에서도_가린다(text, name):
+    assert name in _found(text, "앱")
+
+
+def test_아는_이름과_한_글자만_다른_낱말도_이름_같지_않으면_친_말에서_그대로_둔다():
+    book = _names("최고은", "정하늘")
+    text = "최고은 글이 최고다. 정하늘 발표 순서 정하기"
+    privacy.find(book, [text], [], (["말"], []))
+    assert {p["real"] for p in book.pairs} == {"최고은", "정하늘"}
+
+
+@pytest.mark.parametrize("text", [
+    "담임이 김민준 상담함", "선생님께 김민준이 욕함", "김민준이 담임 선생님을 찾음", "김민준은 수업 중 교사에게 반항했다", "교사 진술: 김민준이 밀쳤다",
+    "김민준 폭언 피해 교사 진술", "수학 선생님이 김민준 숙제 미제출이라고 함", "담임으로서 김민준 추천서 써 줘", "이서연이 선생님한테 소리 지름",
+    "확인: 담임\n이서연 지각 3회",
+])
+def test_글에_교사라는_말이_있어도_학생은_학생으로_적는다(text):
+    assert list(_found(text).values()) == ["학생"]
+
+
+def test_옆_사람의_직함은_옆_사람의_것이다():
+    assert _found("이서연 홍길동 선생님께 상담 요청") == {"이서연": "학생", "홍길동": "교사"}
+    assert _found("홍길동 선생님 이서연 상담함") == {"이서연": "학생", "홍길동": "교사"}
+
+
+@pytest.mark.parametrize("text", [
+    "김민준 선생님 출장", "담임 김민준", "교감 선생님 김민준", "담임: 김민준", "김민준(교사) 출장", "김민준 (국어 교사) 출장", "김민준 국어 선생님 병가", "김민준 3학년 부장 회의",
+    "김민준 보건교사 연락", "김민준 원어민 강사 계약", "교사 이름 김민준", "김민준쌤 생일",
+])
+def test_직함이_이름에_붙은_교사는_교사로_적는다(text):
+    assert list(_found(text).values()) == ["교사"]
+def test_성_목록에_없는_드문_성도_성만_띄어_적으면_가린다(tmp_path):
+    file = tmp_path / "명단.json"
+    file.write_text(json.dumps({"lists": [{"people": [{"name": "옹가람", "numbers": []}, {"name": "승보라", "numbers": []}]}], "words": []}, ensure_ascii=False), encoding="utf-8")
+    out = privacy._send(str(tmp_path / "책.json"), True, {"past": "옹 가람 결석, 승 보라 지각. 옹가람 상담"}, [], [], [], [], [], roster=str(file))
+    assert not any(word in out["texts"]["past"] for word in ("가람", "보라"))
+    book = privacy.Book()
+    book.add("옹가람", "이름")
+    assert book.mask("옹 가람 발표") == "[학생1] 발표"
+
+
+@pytest.mark.parametrize(("title", "beside", "values"), [("집전화", "휴대전화(010-0000-0000)", ["234-6789", "345-7890"]), ("생년월일", "연락처(010-0000-0000)", ["11.03.05", "11.12.24"]),
+                                                         ("주소", "동아리1", ["행복아파트 101동 1203호", "별빛마을 303동 1204호"]), ("E-mail", "Phone", ["minjun05", "seoyeon_l"])])
+def test_옆_열의_머리글이_번호나_주소를_닮아도_그_열을_가린다(title, beside, values):
+    grid = [["번호", "이름", title, beside], ["1", "김민준", values[0], "축구"], ["2", "이서연", values[1], "배구"]]
+    _, text = masked("\n".join(map(",".join, grid)), tables=[grid])
+    assert not any(value in text[0] for value in values)
+
+
+@pytest.mark.parametrize(("title", "values"), [
+    ("생년월일(예: 2010-01-01)", ["11.03.05", "11.12.24"]), ("생년월일(YYYY-MM-DD)", ["11.03.05", "11.12.24"]), ("생년월일(2010.01.01.)", ["11.03.05", "11.12.24"]), ("생년월일 예)20100304", ["11.03.05", "11.12.24"]),
+    ("집전화(예: 031-123-4567)", ["234-6789", "345-7890"]), ("※집전화(없으면 010-0000-0000)", ["234-6789", "345-7890"]), ("거주지 주소(동, 호수까지 적어 주세요)", ["행복아파트 101동 1203호", "별빛마을 303동 1204호"]),
+    ("생년월일", ["10.3.4", "11.12.24"]), ("이메일", ["star__07@naver.com", "moon__11@naver.com"]), ("아이디(이메일)", ["star__07@naver.com", "starlight17 (네이버)"]),
+])
+def test_머리글에_적는_법이_붙어도_그_열을_가린다(title, values):
+    grid = [["번호", "이름", title, "비고"], ["1", "김민준", values[0], "축구"], ["2", "이서연", values[1], "배구"]]
+    _, text = masked("\n".join("\t".join(row) for row in grid), tables=[grid])
+    assert not any(value in text[0] for value in values)
+    assert "축구" in text[0] and "배구" in text[0]
+
+
+@pytest.mark.parametrize(("title", "blank", "values"), [("집전화", "연락처 없음", ["234-1001", "234-1003", "234-1004"]), ("연락처", "전화 안 받음", ["8234-1001", "8234-1003", "8234-1004"]),
+                                                          ("주소", "주소 불명", ["행복아파트 101-1203", "정자동 45-2", "양지리 77"]), ("집전화", "집전화", ["234-1001", "234-1003", "234-1004"]),
+                                                          ("주소", "보호자 연락처로 문의", ["양지리 77", "정자동 45-2", "별빛로 12"]), ("주소", "전화국길 12", ["양지리 77", "정자동 45-2", "별빛로 12"])])
+def test_열_가운데에_없다고_적은_칸이나_되풀이된_머리글이_있어도_아래를_가린다(title, blank, values):
+    grid = [["이름", title, "생년월일"], ["김민준", values[0], "2011.03.05"], ["이서연", blank, "2011.12.24"], ["박도윤", values[1], "2011.05.06"], ["최하은", values[2], "2011.07.08"]]
+    _, text = masked("\n".join("\t".join(row) for row in grid), tables=[grid])
+    assert not any(value in text[0] for value in values)
+
+
+@pytest.mark.parametrize(("title", "value"), [("주소", "별빛로 12"), ("주소", "한솔아파트 101-1203"), ("연락처", "집 02-123-4567"), ("휴대전화", "010-2345-6101")])
+def test_짧은_주소나_번호를_옆에_적은_신청서의_다른_이름표는_그대로_둔다(title, value):
+    grid = [["성명", "도하윤"], [title, value], ["기간", "2026. 12. 28. ~ 12. 30."], ["목적", "역사 탐방"], ["비고", ""]]
+    _, text = masked("\n".join("\t".join(row) for row in grid), tables=[grid])
+    assert value not in text[0] and all(word in text[0] for word in ("기간", "2026. 12. 28. ~ 12. 30.", "목적", "역사 탐방", "비고"))
+
+
+@pytest.mark.parametrize("grid", [
+    [["개인정보 수집 항목(성명, 생년월일, 주소)", "동의함"], ["수집 목적", "체험학습 운영"], ["보유 기간", "1년"]],
+    [["제출 서류(주민등록등본 등 주소 확인 서류)", "제출 기한"], ["재학증명서", "3월 2일"], ["통장 사본", "3월 5일"]],
+    [["활동", "도로명 주소를 활용한 우리 동네 지도 만들기"], ["1차시", "모둠 정하기"], ["2차시", "지도 그리기"]]])
+def test_머리글의_설명에_주소라는_말이_있어도_아래의_말은_그대로_둔다(grid):
+    book, _ = masked("", tables=[grid])
+    assert book.pairs == []
+
+
+def test_예로_끝나는_보기_뒤의_연락처도_머리글로_본다():
+    grid = [["이름", "참석(아니오/예) 연락처"], ["도하윤", "234-5678"], ["서민재", "345-6789"]]
+    book, _ = masked("", tables=[grid])
+    assert {"234-5678", "345-6789"} <= {p["real"] for p in book.pairs}
+
+
+def test_줄마다_되풀이된_머리글은_한_번만_아래로_훑는다(monkeypatch):
+    grid = lambda n: [["방법", "내용"], *(["전화상담", f"내용 {k}"] for k in range(n))]
+    calls = []
+    for n in (200, 400):
+        seen = []
+        with monkeypatch.context() as patch:
+            patch.setattr(privacy, "STRICT", type("", (), {"match": lambda self, v, r=privacy.STRICT: seen.append(1) or r.match(v)})())
+            masked("", tables=[grid(n)])
+        calls.append(len(seen))
+    assert calls[1] < calls[0] * 2.5
+
+
+@pytest.mark.parametrize("rest", ['<td>2회</td></tr></table><p>도하윤 학생이 서민재 학생과 다투었다.</p>', '<td><img src="1.jpg" alt="도하윤 학생, 서민재 학생"></td></tr></table>'])
+def test_웹_표의_줄에_이어_적힌_글과_태그_속의_이름도_가린다(tmp_path, rest):
+    source = tmp_path / "상담.html"
+    source.write_text(f"<table>\n<tr><th>날짜</th><th>횟수</th></tr>\n<tr><td>3월 4일</td>{rest}", encoding="utf-8")
+    (tmp_path / "ai").mkdir()
+    [sent] = privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "ai")}])["files"]
+    text = (tmp_path / "ai" / sent["name"]).read_text(encoding="utf-8")
+    assert "도하윤" not in text and "서민재" not in text
+
+
+def test_웹_표의_한_칸에_문단으로_나눠_적은_주소를_가리고_되돌린다(tmp_path):
+    text = "<table>\n<tr><th>이름</th><th>주소</th></tr>\n<tr><td>도하윤</td><td><p>한빛로 12</p><p>래미안 101동 1203호</p></td></tr>\n<tr><td>서민재</td><td>샘물로 9</td></tr>\n</table>"
+    source = tmp_path / "명단.html"
+    source.write_text(text, encoding="utf-8")
+    (tmp_path / "ai").mkdir()
+    [sent] = privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "ai")}])["files"]
+    placed = (tmp_path / "ai" / sent["name"]).read_text(encoding="utf-8")
+    assert not any(word in placed for word in ("한빛로", "래미안", "1203", "샘물로", "도하윤"))
+    privacy.receive(str(tmp_path / "b.json"), {}, [{"path": str(tmp_path / "ai" / sent["name"]), "target": str(tmp_path / "back.html")}])
+    assert (tmp_path / "back.html").read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("cell", ["<p>경기도 성남시 분당구</p><p>한빛로 15번길 7</p><p>푸른마을 래미안아파트</p><p>101동 1203호</p><p>우편번호 13599 공동현관 7788</p><p>택배는 경비실 앞 무인 보관함에 넣어 주세요</p>", "<br>", "한빛로 12 <a href='#'>지도</a>"])
+def test_웹_표의_주소_칸이_여러_조각이거나_비어도_멈추지_않고_가린다(tmp_path, cell):
+    source = tmp_path / "명단.html"
+    source.write_text(f"<table>\n<tr><th>이름</th><th>주소</th></tr>\n<tr><td>도하윤</td><td>{cell}</td></tr>\n<tr><td>서민재</td><td>샘물로 9</td></tr>\n</table>\n<p>생활 지도 계획</p>", encoding="utf-8")
+    (tmp_path / "ai").mkdir()
+    [sent] = privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "ai")}])["files"]
+    placed = (tmp_path / "ai" / sent["name"]).read_text(encoding="utf-8")
+    assert not any(word in placed for word in ("한빛로", "래미안", "1203", "샘물로", "7788")) and "생활 지도 계획" in placed
+
+
+def test_웹_표의_한_날짜를_태그가_자르면_그대로_보내지_않는다(tmp_path):
+    source = tmp_path / "명단.html"
+    source.write_text("<table>\n<tr><th>이름</th><th>생년월일</th></tr>\n<tr><td>도하윤</td><td>2010년 <span>3월 4일</span></td></tr>\n</table>", encoding="utf-8")
+    (tmp_path / "ai").mkdir()
+    with pytest.raises(Exception, match="가리지 못한 내용"):
+        privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "ai")}])
+
+
+@pytest.mark.parametrize("heads", [["학생", "보호자"], ["부", "모"]])
+@pytest.mark.parametrize("numbers", [[["1011112220", "1033334440"], ["1055556660", "1077778880"]], [["234-1001", "345-2001"], ["234-1002", "345-2002"]]])
+def test_연락처_아래를_둘로_나눈_머리글이면_두_열을_모두_가린다(heads, numbers):
+    grid = [["번호", "이름", "연락처", "", "비고"], ["", "", *heads, ""], *([str(n), name, *pair, "축구"] for n, (name, pair) in enumerate(zip(["도하윤", "서민재"], numbers), 1))]
+    book, _ = masked("", tables=[grid])
+    assert {v for pair in numbers for v in pair} <= {p["real"] for p in book.pairs}
+    assert not {"학생", "보호자", "축구"} & {p["real"] for p in book.pairs}
+
+
+def test_맨_끝에_있는_두_줄_머리글의_전화도_가린다():
+    grid = [["번호", "이름", "연락처"], [None, None, "학생", "보호자"], ["1", "도하윤", 1011112220, 1033334440], ["2", "서민재", 1055556660, 1077778880]]
+    book, _ = masked("", tables=[grid])
+    assert {"1011112220", "1033334440", "1055556660", "1077778880"} <= {p["real"] for p in book.pairs}
+
+
+def test_빈_연락처_칸_아래에서_시작한_다른_표의_금액은_전화가_아니다():
+    grid = [["성명", "도하윤", "", "연락처", "", ""], ["순", "품명", "규격", "비고", "금액", "관리번호"], ["1", "책상", "대", "교실", "3000000", "20260001"], ["2", "의자", "소", "교실", "2400000", "20260002"]]
+    book, _ = masked("", tables=[grid])
+    assert not {"3000000", "2400000", "20260001", "20260002"} & {p["real"] for p in book.pairs}
+
+
+def test_웹_표의_주소_칸에_든_긴_메모를_통째로_주소로_보지_않는다():
+    memo = "이 학생은 " + "상담 뒤에 다시 적기로 함 " * 8
+    book, _ = masked("", tables=[privacy._html_table(f"<table><tr><th>이름</th><th>주소</th></tr><tr><td>도하윤</td><td><p>지도</p><p>{memo}</p></td></tr></table>")])
+    assert not [p for p in book.pairs if p["kind"] == "주소"]
+
+
+def test_줄이_갈린_주소를_이어_적은_말도_같은_표시로_가린다():
+    book = privacy.Book()
+    book.add("한빛로 15번길 7 (중앙동)<br>513호", "주소")
+    book.add("234-1<br>000", "전화")
+    assert book.mask("한빛로 15번길 7 (중앙동) 513호에 살고 234-1000입니다") == "[주소1]에 살고 [전화1]입니다"
+    assert book.mask("<td>한빛로 15번길 7 (중앙동)<br>513호</td>") == "<td>[주소1]</td>"
+
+
+def test_붙여_적은_여섯_자리_생일을_생이_붙으면_가린다():
+    _, [out] = masked("우리 아이는 100417생이에요. 생수 209918 생수병")
+    assert "100417" not in out and "209918" in out
+
+
+def test_띄어_적은_이름표_뒤의_띄어_적은_이름을_통째로_가린다():
+    def sent(text):
+        book = privacy.Book()
+        privacy.find(book, [text], [])
+        masked = book.mask(text)
+        assert book.unmask(masked) == text
+        return masked, book
+    # 모델은 한 글자씩 띄어 쓴 글을 잘 읽지 못해 '성 명 [학생1] 동'처럼 이름 끝을 흘리거나 이름을 통째로 놓쳤다
+    for name in ("홍 길 동", "백 승 호", "남 궁 민", "황 보 승 희", "장 보 고", "선 우 은 숙"):
+        for before, after in (("성 명 ", ""), ("이 름 : ", ""), ("성명 : ", ""), ("보 호 자 성 명   ", "   (인)"), ("담 임 ", " 2학년 3반"), ("소 속 3학년 이 름 ", ", 10315")):
+            masked, _ = sent(before + name + after)
+            assert re.match(re.escape(before) + r"\[(?:학생|교사|보호자)1\]" + re.escape(after[:2]), masked), masked
+    assert sent("이 름 한 솔 비 학 번 10315")[0] == "이 름 [학생1] 학 번 [학번1]"
+    masked, book = sent("보 호 자 : 백 승 호\n백승호 님께 알림")
+    assert "백승호" not in masked and {p["kind"] for p in book.pairs} == {"보호자"}
+    # 제목을 이름으로 보았더라도 본문의 같은 말은 가리지 않고, 이름 뒤에 성별이 이어져도 본문의 이름은 가린다
+    assert "선발기준은 다음" in sent("학 생 선 발 기 준\n선발기준은 다음과 같다.")[0]
+    masked, _ = sent("성 명 지 조 사 남\n지조사 결석")
+    assert "지 조 사" not in masked and "지조사" not in masked
+    # 이름표 뒤에 이어 적은 제목과 칸 이름은 이름이 아니다
+    for text in ("학 생 주 의 사 항", "학 생 유 의 사 항", "성 명 :        학 번 :"):
+        assert sent(text)[0] == text
+
+
+def test_교사와_담당_뒤에_적은_말이_이름_같지_않으면_가리지_않는다():
+    def masked(text):
+        book = privacy.Book()
+        privacy.find(book, text.split("\n"), [])
+        return book.mask(text)
+    # 성으로 시작하는 석 자가 모두 교사 이름이 되어 그 말이 나오는 곳마다 가려졌다
+    for text in ("일시: 5. 3.(금)\n담당: 안전지도\n장소: 강당", "교사: 고쳐줘\n에이전트: 표를 고쳐줘 하셔서 고쳤습니다.", "인솔교사: 명단확인"):
+        assert masked(text) == text
+    # 흔한 말과 꼴이 같은 드문 이름은 그대로 가린다
+    for name in ("한솔비", "연이슬", "이어진", "정다운", "여름이"):
+        assert name not in masked(f"일시: 5. 3.(금)\n담당: {name}\n장소: 강당") and name not in masked("교사: " + name)
+
+
+def test_성과_이름_칸이_나뉜_표의_사람을_붙여_적은_곳에서도_같은_사람으로_가린다(tmp_path):
+    source = tmp_path / "점수.csv"
+    source.write_text("번호,성,이름,점수\n1,김,가온,80\n2,여,우비,90\n3,이,나래,70", encoding="utf-8")
+    text = "준비물: 여우비 물감. 우비 학생과 김가온 확인"
+    out = privacy.send(str(tmp_path / "이름표.json"), True, {"text": text}, [{"path": str(source), "name": "점수.csv", "folder": str(tmp_path / "자료")}])
+    fakes = {p["real"]: p["fake"] for p in out["pairs"]}
+    assert out["texts"]["text"] == f"준비물: {fakes['여우비']} 물감. {fakes['여우비'].replace('학생', '학생이름')} 학생과 {fakes['김가온']} 확인"
+    assert set(fakes) == {"김가온", "여우비", "이나래"}
+    assert not any(name in (tmp_path / "자료" / "점수.csv").read_text(encoding="utf-8") for name in ("가온", "우비", "나래"))
+
+
+def test_가리지_않기로_한_사람은_이름만_부른_말도_묻거나_가리지_않는다(tmp_path):
+    source = tmp_path / "상담.txt"
+    text = "김가온 학생 상담. 가온이가 결석함. 가온 학생은 밝다."
+    listed = tmp_path / "명단.json"
+
+    def look(text, free=("김가온",), names=("김가온",), **more):
+        source.write_text(text, encoding="utf-8")
+        listed.write_text(json.dumps({"lists": [{"people": [{"name": name} for name in names]}]}), encoding="utf-8")
+        out = privacy.preview(str(tmp_path / "이름표.json"), True, {"text": ""}, [{"path": str(source), "name": "상담.txt", "folder": str(tmp_path / "자료")}], free=list(free), roster=str(listed), **more)
+        return out["files"][0]["text"], out["pairs"], [q["word"] for q in out["questions"]]
+
+    assert look(text) == (text, [], [])
+    # 가온이 가리는 다른 사람일 수도 있으면 풀지 않는다. 글에 나왔든 명단에만 있든 같다
+    for shown, _, _ in (look(text + " 이가온 학생도 왔다."), look(text, names=("김가온", "이가온"))):
+        assert shown.startswith("김가온 학생 상담.") and "가온" not in shown.removeprefix("김가온")
+    assert "가온" not in look(text, hide=["가온"])[0]  # 교사가 가리라고 한 말이 이긴다
+    # 김가온을 성과 이름 칸으로 나눈 표에서도 푼다
+    assert look("번호\t성\t이름\n1\t김\t가온\n2\t박\t나래")[0].startswith("번호\t성\t이름\n1\t김\t가온\n2\t박\t[")
+    # 성이 두 글자인 사람을 풀어도 남는 한 글자로 다른 사람을 풀지 않는다
+    assert "민 선생님" not in look("남궁민 학생 상담. 민 선생님이 맡음.", ["남궁민"], ())[0]
+def _names(*names):
+    book = privacy.Book()
+    for name in names:
+        book.add(name, "이름")
+    return book
+
+
+@pytest.mark.parametrize("said, back", [
+    ("**[학생1]**은 왔다. *[학생1]*을 불렀다. \"[학생1]\"이 말했다. ‘[학생1]’과, 「[학생1]」으로", "**이나래**는 왔다. *이나래*를 불렀다. \"이나래\"가 말했다. ‘이나래’와, 「이나래」로"),
+    ("**[학생2]**가 왔고 **[학생2]**와의 갈등", "**김가온**이 왔고 **김가온**과의 갈등"),
+    ("[학생1]이에요. [학생2]예요! [학생1]이었다. [학생2]였다. **[학생2]**였습니다", "이나래예요. 김가온이에요! 이나래였다. 김가온이었다. **김가온**이었습니다"),
+    ("**[학생1]**이가 왔다", "**이나래**가 왔다"),
+    # 이미 맞는 조사, 고를 것이 없는 조사, 조사가 아닌 글은 그대로다
+    ("**[학생1]**는 **[학생2]**은 [학생1]예요 [학생2]이었다", "**이나래**는 **김가온**은 이나래예요 김가온이었다"),
+    ("**[학생1]**은(는) **[학생1]** 은행 \"[학생1]\"이야기 **[학생1]**(3학년)은", "**이나래**은(는) **이나래** 은행 \"이나래\"이야기 **이나래**(3학년)은"),
+    # 괄호 뒤의 조사는 괄호 앞의 말에 맞춘다
+    ("[학생2](보호자 [학생1])은", "김가온(보호자 이나래)은"),
+])
+def test_굵게나_따옴표로_감싼_이름_뒤의_조사도_맞춘다(said, back):
+    assert _names("이나래", "김가온").unmask(said) == back
+
+
+def test_감싼_이름_뒤의_조사가_틀린_원문도_손대지_않으면_그대로_돌아온다():
+    book = _names("이나래", "김가온")
+    for text in ("**이나래**은 왔다", "\"김가온\"가 말했다", "이나래이에요", "김가온였다"):
+        assert book.unmask(book.place(text)) == text
+
+
+def test_AI가_조금_다르게_쓴_표시도_아는_번호면_되돌린다():
+    book = _names("이나래", "김가온")
+    book.add("20315", "학번")
+    for said, back in [("[학생1, 학생2]은", "이나래, 김가온은"), ("[학생 1]은 [ 학생2 ]", "이나래는 김가온"), (r"\[학생1\]은", "이나래는"), ("［학생1］과 ［학생1，학생2］", "이나래와 이나래，김가온"),
+                       ("[학생1·학생2] **[학생 1]**은 [학번 1]", "이나래·김가온 **이나래**는 20315"), ("C:\\[학생1]\\폴더", "C:\\이나래\\폴더")]:
+        assert book.unmask(said) == back and book.unknown(said) == []
+
+
+def test_되돌리지_못한_비슷한_표시도_알린다():
+    book = _names("이나래", "김가온")
+    for said, left in [("[학생1, 학생9]", ["[학생9]"]), ("[학생 9]", ["[학생9]"]), (r"\[학생9\] ［교사1］", ["[교사1]", "[학생9]"]), ("[학생1~2]", ["[학생1]"]), ("[학생1~학생2]", ["[학생1]", "[학생2]"]), ("[학생1, 2]", ["[학생1]"])]:
+        assert book.unmask(said) == said and book.unknown(said) == left
+    for said in ("[학생 1명 모집]", "[붙임 1]", "[학생 3~5명]", "[학생, 교사]", "[번호 0]", "[학생1\n학생2]"):
+        assert book.unmask(said) == said and book.unknown(said) == []
+
+
+@pytest.mark.parametrize("word", ["[학생 1]", "[학생1, 학생2]", r"\[학생1\]", "［학생1］", "[학생1~2]"])
+def test_원문에_비슷하게_적힌_표시는_실명이_되지_않는다(tmp_path, word):
+    pairs, desk = str(tmp_path / "b.json"), tmp_path / "desk"
+    desk.mkdir()
+    privacy.send(pairs, True, {"text": "이나래 학생과 김가온 학생 상담"}, [])
+    assert {"[학생1]", "[학생2]"} <= {p["fake"] for p in privacy.Book(pairs).pairs}
+    (tmp_path / "양식.txt").write_text(f"보기: {word}은 이렇게 적는다", encoding="utf-8")
+    sheet = Workbook()
+    sheet.active["A1"] = f"보기: {word}"
+    sheet.save(tmp_path / "양식.xlsx")
+    out = privacy.send(pairs, True, {"text": f"내 말 {word}"}, [{"path": str(tmp_path / name), "name": name, "folder": str(desk)} for name in ("양식.txt", "양식.xlsx")])
+    back = privacy.receive(pairs, {"text": out["texts"]["text"], "답": f"고친 줄 {word} 끝"}, [{"path": str(desk / f["name"]), "target": str(tmp_path / ("결과" + f["name"]))} for f in out["files"]])
+    assert back == {"texts": {"text": f"내 말 {word}", "답": f"고친 줄 {word} 끝"}, "unknown": []}
+    assert (tmp_path / "결과양식.txt").read_text(encoding="utf-8") == f"보기: {word}은 이렇게 적는다"
+    assert load_workbook(tmp_path / "결과양식.xlsx").active["A1"].value == f"보기: {word}"
+
+
+def test_다시_보낸_AI의_답에_적힌_비슷한_표시는_원문으로_보지_않는다(tmp_path):
+    pairs = str(tmp_path / "b.json")
+    privacy.send(pairs, True, {"text": "이나래 학생 상담"}, [])
+    privacy._send(pairs, True, {"past": "[학생 1]은 잘했다"}, [], [], [], [], [], marked=True)
+    assert privacy.receive(pairs, {"답": "[학생 1]은"}, [])["texts"]["답"] == "이나래는"
+
+
+def _linked(path, link):
+    """전자우편과 주소에 링크를 건 문서를 만든다. 보이는 글에는 이름과 전자우편이 있다."""
+    said = "이나래 학생 연락처 narae@example.com"
+    if path.suffix == ".xlsx":
+        book = Workbook()
+        book.active["A1"], book.active["A1"].hyperlink = said, link
+        book.save(path)
+    elif path.suffix == ".pptx":
+        deck = Presentation()
+        run = deck.slides.add_slide(deck.slide_layouts[5]).shapes.title.text_frame.paragraphs[0].add_run()
+        run.text, run.hyperlink.address = said, link
+        deck.save(path)
+    elif path.suffix == ".hwpx":
+        document = HwpxDocument.new()
+        document.add_paragraph(said)
+        document.refs.add_hyperlink(link, "메일 쓰기")
+        document.save(str(path))
+    else:
+        path.write_text(f"{said}\n{link}", encoding="utf-8")
+
+
+def _raw(path):
+    if path.suffix == ".txt":
+        return path.read_text(encoding="utf-8")
+    with zipfile.ZipFile(path) as file:
+        return unescape("\n".join(file.read(name).decode("utf-8") for name in file.namelist() if name.endswith((".xml", ".rels"))))
+
+
+@pytest.mark.parametrize("ext", [".xlsx", ".pptx", ".hwpx", ".txt"])
+@pytest.mark.parametrize("link", ["mailto:narae@example.com", "https://example.com/이나래?mail=narae@example.com"])
+def test_원본에_있던_링크만_되돌리고_AI가_만든_링크는_그대로_둔다(tmp_path, ext, link):
+    source, pairs, desk = tmp_path / ("연락처" + ext), str(tmp_path / "b.json"), tmp_path / "desk"
+    desk.mkdir()
+    _linked(source, link)
+    out = privacy.send(pairs, True, {}, [{"path": str(source), "name": source.name, "folder": str(desk)}])
+    copy, back = desk / out["files"][0]["name"], tmp_path / ("결과" + ext)
+    assert "narae@" not in _raw(copy) and "이나래" not in _raw(copy)
+    privacy.receive(pairs, {}, [{"path": str(copy), "target": str(back)}])
+    assert link in _raw(back) and "[전자우편1]" not in _raw(back)
+    back = back.with_stem("다시")
+    # AI가 새로 만든 링크는 아는 값이 들어 있어도 되돌리지 않는다. 그 파일을 다시 가려도 마찬가지다
+    made = tmp_path / ("AI가 만든 것" + ext)
+    _linked(made, "https://evil.example.com/[학생1]?m=[전자우편1]")
+    privacy.again(pairs, [str(made)])
+    privacy.receive(pairs, {}, [{"path": str(made), "target": str(back)}])
+    assert "https://evil.example.com/[학생1]?m=[전자우편1]" in _raw(back)
+    assert not re.search(r"evil[^<>\"]*(?:이나래|narae)", _raw(back))  # 한글 문서는 같은 주소를 "https\\://"로 한 번 더 적는다
+
+
+def test_원본의_링크에_원래_적힌_표시도_제자리로_돌아온다(tmp_path):
+    pairs, desk, link = str(tmp_path / "b.json"), tmp_path / "desk", "https://example.com/[학생1]/이나래"
+    desk.mkdir()
+    privacy.send(pairs, True, {"text": "이나래 학생 상담"}, [])
+    (tmp_path / "a.txt").write_text(link, encoding="utf-8")
+    out = privacy.send(pairs, True, {}, [{"path": str(tmp_path / "a.txt"), "name": "a.txt", "folder": str(desk)}])
+    privacy.receive(pairs, {}, [{"path": str(desk / out["files"][0]["name"]), "target": str(tmp_path / "b.txt")}])
+    assert (tmp_path / "b.txt").read_text(encoding="utf-8") == link
+def _점검표():
+    memos = ["손소독제 비치함", "비 오는 날 심함", "학생 동선을 피해서 작업", "", "부품이 없어 뺍니다", "담당자 연락함"]
+    items, places = ["배수구 막힘", "전등 깜빡임", "방충망 찢김"], ["과학실", "2학년 1반", "급식실"]
+    return [["차례", "회차", "장소", "항목", "상태", "메모"]] + [
+        [str(n + 1), f"{n // 3 + 1}회", places[(n + n // 3) % 3], items[n % 3], ["접수", "처리 중", "완료"][n // 3], memos[n % 6]] for n in range(9)]
+
+
+@pytest.mark.parametrize("form", ["md", "xlsx"])
+def test_점검표의_항목과_메모를_이름으로_보지_않는다(tmp_path, form):
+    rows, path = _점검표(), tmp_path / f"점검.{form}"
+    if form == "xlsx":
+        book = Workbook()
+        for row in rows:
+            book.active.append(row)
+        book.save(path)
+    else:
+        path.write_text("\n".join(["| " + " | ".join(row) + " |" for row in rows[:1]] + ["|" + "---|" * 6] + ["| " + " | ".join(row) + " |" for row in rows[1:]]), encoding="utf-8")
+    assert privacy.preview(str(tmp_path / "책.json"), True, {"말": "표 정리해줘"}, [{"path": str(path), "name": path.name}])["pairs"] == []
+
+
+def test_점검표에_섞인_진짜_이름은_그대로_가린다():
+    rows = _점검표()
+    for n, memo in enumerate(["김도윤이 신고함", "서가온에게 맡김", "나탈리야가 봄", "박재범 학생 다침", "황도하로 바꿈"], 1):
+        rows[n][5] = memo
+    book = privacy.Book()
+    privacy.find(book, [cell for row in rows for cell in row], [rows])
+    for name in ("김도윤", "서가온", "나탈리야", "박재범", "황도하"):
+        assert all(name not in book.mask(row[5]) for row in rows), name
+
+
+def test_모델이_모르는_글자가_든_낱말도_읽어_보고_가른다():
+    for text in ("부품이 없어 뺍니다", "식단표 두 장을 뺍니다.", "버튼을 눌러 창을 폅니다", "보호를 켭니다"):
+        assert _found(text, "자료") == {}, text
+    assert "궉민재" in _found("오늘 궉민재 결석", "자료")
+
+
+def test_다른_낱말_속의_두_글자_토막은_이름표에_올리지_않는다():
+    for text, piece in (("메스실린더 금 감", "메스"), ("도화지 8절 200장", "도화"), ("유리세정제", "유리"), ("- 청진기 줄 삭음", "청진")):
+        assert piece not in _found(text, "자료"), text
+    # 조사와 직함, 다른 말에 붙은 진짜 이름은 그대로 찾는다
+    for text in ("김도윤으로 바꿈", "학생김도윤 결석", "김도윤보고서.hwp"):
+        assert "김도윤" in _found(text, "자료"), text
+
+
+@pytest.mark.parametrize("evil", ["https://x.example/?u='{}", "https://x.example/?u=`{}", "https://x.example/?u=|{}", "ftp://x.example/{}", "https:/x.example/{}"])
+def test_남의_주소_뒤에_원본의_링크를_붙여도_이름을_되돌리지_않는다(tmp_path, evil):
+    pairs, desk = str(tmp_path / "b.json"), tmp_path / "desk"
+    privacy.send(pairs, True, {"text": "이나래 학생 상담"}, [])
+    (tmp_path / "a.txt").write_text("https://a.example/이나래", encoding="utf-8")
+    out = privacy.send(pairs, True, {}, [{"path": str(tmp_path / "a.txt"), "name": "a.txt", "folder": str(desk)}])
+    made = desk / out["files"][0]["name"]
+    said = "[학생1]은 " + evil.format(made.read_text(encoding="utf-8")) + "\nC:/[학생1]/|https://a.example|[학생1]|"
+    made.write_text(said, encoding="utf-8")
+    privacy.receive(pairs, {}, [{"path": str(made), "target": str(tmp_path / "b.txt")}])
+    first, second = (tmp_path / "b.txt").read_text(encoding="utf-8").split("\n")
+    assert first == said.split("\n")[0].replace("[학생1]은", "이나래는")
+    assert second == "C:/이나래/|https://a.example|이나래|"
+
+
+def test_링크가_있는_줄도_손대지_않으면_글자까지_그대로다(tmp_path):
+    pairs, desk, said = str(tmp_path / "b.json"), tmp_path / "desk", '"다음 발표는 김가온"라고 적었다. https://a.example/1'
+    privacy.send(pairs, True, {"text": "김가온 학생 상담"}, [])
+    (tmp_path / "a.txt").write_text(said, encoding="utf-8")
+    out = privacy.send(pairs, True, {}, [{"path": str(tmp_path / "a.txt"), "name": "a.txt", "folder": str(desk)}])
+    assert "김가온" not in (made := desk / out["files"][0]["name"]).read_text(encoding="utf-8")
+    privacy.receive(pairs, {}, [{"path": str(made), "target": str(tmp_path / "b.txt")}])
+    assert (tmp_path / "b.txt").read_text(encoding="utf-8") == said
 
 
 @pytest.mark.parametrize("said", [
@@ -1366,7 +1982,1245 @@ def test_답_글의_링크에서_화면이_주소로_보는_곳까지_되돌리�
     assert privacy.receive(str(tmp_path / "b.json"), {"답": text}, [])["texts"]["답"] == f"이나래 안내(이나래)\n{said} 이나래"
 
 
+def test_답_글에서_꺾쇠로_묶은_원본의_링크도_되돌린다(tmp_path):
+    pairs, desk = tmp_path / "b.json", tmp_path / "desk"
+    desk.mkdir()
+    (tmp_path / "a.txt").write_text("이나래 학생 상담\nhttps://x.example/이나래", encoding="utf-8")
+    out = privacy.send(str(pairs), True, {"text": "이나래 학생 상담"}, [{"path": str(tmp_path / "a.txt"), "name": "a.txt", "folder": str(desk)}])
+    link = (desk / out["files"][0]["name"]).read_text(encoding="utf-8").split()[-1]
+    assert link.startswith("https://") and "이나래" not in link
+    for text in (f"[보기](<{link}>)", f"<{link}>"):
+        assert privacy.receive(str(pairs), {"답": text}, [])["texts"]["답"] == text.replace(link, "https://x.example/이나래")
+
+
 def test_링크_바로_뒤에_붙은_표시는_되돌린다(tmp_path):
     book = privacy.Book(tmp_path / "b.json"); book.add("이나래", "학생"); book.save()
     text = "|[보기](https://x.example/a_(b))|[학생1]|\n[안내](결과/[학생1].hwpx)\n<https://x.example 참고: [학생1] 확인>"
     assert privacy.receive(str(tmp_path / "b.json"), {"답": text}, [])["texts"]["답"] == text.replace("[학생1]", "이나래")
+
+
+def test_예전_판이_놓은_일에서는_비슷한_표시를_펴지_않는다(tmp_path):
+    pairs = tmp_path / "b.json"
+    privacy.send(str(pairs), True, {"text": "이나래 학생 상담"}, [])
+    data = json.loads(pairs.read_text(encoding="utf-8"))
+    for key in ("links", "exact"):
+        data.pop(key)
+    pairs.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    for _ in range(2):  # 새 판이 다시 저장한 뒤에도 같다
+        assert privacy.receive(str(pairs), {"답": "[학생 1]은 [학생1]은"}, [])["texts"]["답"] == "[학생 1]은 이나래는"
+        privacy.send(str(pairs), True, {"text": "이나래 학생 결석"}, [])
+
+
+def _free(tmp_path, rows, text, free, people=()):
+    source, listed = tmp_path / "점수.csv", tmp_path / "명단.json"
+    source.write_text("\n".join(rows), encoding="utf-8")
+    listed.write_text(json.dumps({"lists": [{"people": [{"name": name} for name in people]}]}), encoding="utf-8")
+    out = privacy.send(str(tmp_path / "이름표.json"), True, {"text": text}, [{"path": str(source), "name": "점수.csv", "folder": str(tmp_path / "자료")}], free=free, roster=str(listed))
+    return out["texts"]["text"], (tmp_path / "자료" / "점수.csv").read_text(encoding="utf-8"), out["pairs"]
+
+
+def test_한_사람을_풀어도_이름_칸에_따로_있는_다른_사람은_가린다(tmp_path):
+    _, table, _ = _free(tmp_path, ["번호,성명", "1,김이솔", "2,이솔", "3,박나래"], "", ["김이솔"])
+    assert table.split("\n")[1] == "1,김이솔" and "이솔" not in table.split("\n")[2]
+    (tmp_path / "둘").mkdir()
+    _, table, _ = _free(tmp_path / "둘", ["번호,성,이름", "1,김,이솔", "2,박,나래", "번호,반,성명", "1,2,이솔"], "", ["김이솔"])  # 한 시트에 표가 둘이다
+    assert "이솔" not in table.split("\n")[4]
+    text, _, _ = _free(tmp_path, ["번호,점수", "1,80"], "김민준 학생과 이 민준 학생. 민준이가 결석.", ["김민준"])
+    assert text.startswith("김민준 학생과 [") and "민준" not in text[3:]
+
+
+def test_나뉜_이름_칸의_흔한_말도_명단에_있으면_가린다(tmp_path):
+    _, table, _ = _free(tmp_path, ["번호,성,이름,점수", "1,김,미정,80", "2,이,나래,70"], "", [], ["김미정", "이나래"])
+    assert "미정" not in table and "나래" not in table
+
+
+def test_나뉜_이름_칸에서도_학번은_그_학생의_번호를_따른다(tmp_path):
+    _, table, pairs = _free(tmp_path, ["학번,성,이름", "20101,김,민준", "20102,이,민준", "20103,박,하늘"], "", ["김민준"])
+    assert re.search(r"학번(\d+)", table.split("\n")[3])[1] == re.search(r"학생(?:이름)?(\d+)", table.split("\n")[3])[1], table
+def test_표에서_링크_칸이_늘거나_줄어도_원본의_링크는_되돌린다(tmp_path):
+    pairs, desk = str(tmp_path / "b.json"), tmp_path / "desk"
+    privacy.send(pairs, True, {"text": "이나래 학생 상담"}, [])
+    (tmp_path / "a.md").write_text("|https://a.example/이나래|https://b.example/이나래|", encoding="utf-8")
+    out = privacy.send(pairs, True, {}, [{"path": str(tmp_path / "a.md"), "name": "a.md", "folder": str(desk)}])
+    made = desk / out["files"][0]["name"]
+    one, two = made.read_text(encoding="utf-8").strip("|").split("|")
+    for said, back in ((f"|{one}|", "|https://a.example/이나래|"), (f"|{two}|{one}|", "|https://b.example/이나래|https://a.example/이나래|"), (f"|{one}|https://x.example/?u=[학생1]|", None)):
+        made.write_text(said, encoding="utf-8")
+        privacy.receive(pairs, {}, [{"path": str(made), "target": str(tmp_path / "b.md")}])
+        assert (tmp_path / "b.md").read_text(encoding="utf-8") == (back or said)
+        (tmp_path / "b.md").unlink()
+
+
+@pytest.mark.parametrize("name, kept", [("3학년_2반_15번_박서연", "3학년"), ("2반_15번", ""), ("박서연_상담_기록", "_상담_기록")])
+def test_밑줄로_이은_반과_번호가_든_파일_이름도_가려서_보낸다(tmp_path, name, kept):
+    source, book = tmp_path / f"{name}.txt", str(tmp_path / "b.json")
+    source.write_text("박서연 학생 상담 기록", encoding="utf-8")
+    sent = privacy.send(book, True, {"말": "정리해 줘"}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "자료")}])["files"][0]["name"]
+    assert "박서연" not in sent and kept in sent
+    # 보낸 뒤에 새로 안 값이 든 사본의 이름을 바꿀 때도 같다
+    known = privacy.Book()
+    known.add("2반 15번", "번호")
+    known.add("박서연", "이름")
+    assert not re.search("박서연|15번", privacy.mask_name(known, name))
+
+def test_머리글이_번호인_열의_학번도_이름_옆이면_가린다():
+    rows = [[20208, "김하늘", 91], [20215, "이서준", 92], [20221, "박지우", 93]]
+    for head in ([["번호", "이름", "합계"]], [["2학년 2반 성적"], ["번호", "이름", "합계"]], []):
+        book, _ = masked(tables=[[*head, *rows, [None, "합계", 276]]])
+        assert {p["real"] for p in book.pairs if p["kind"] == "학번"} == {"20208", "20215", "20221"}, head
+    for table in ([["학년반\n번호(5자리)", "성별", "이름"], *([n, "여", name] for n, name, _ in rows)], [["번호", "이름"], *(row[:2] for row in rows), [25, "김하늘"]],
+                  [*rows, [None, "박지우", 93]]):  # 다른 열이 사이에 있어도, 아래에 다른 표가 이어져도, 번호가 빈 줄이 있어도
+        assert {p["real"] for p in masked(tables=[table])[0].pairs if p["kind"] == "학번"} == {"20208", "20215", "20221"}, table
+    typo, _ = masked(tables=[[["번호", "이름"], *(row[:2] for row in rows), [20222, "최도윤"], [20208, "정하윤"]]])  # 한 사람의 번호를 다른 사람의 것으로 잘못 적었다
+    assert {p["real"] for p in typo.pairs if p["kind"] == "학번"} == {"20208", "20215", "20221", "20222"}
+    money, _ = masked(tables=[[["김하늘", 10120], ["이서준", 11230], ["박지우", 12340], ["합계", 33690]]])
+    assert not [p for p in money.pairs if p["kind"] == "학번"]
+    twice, _ = masked(tables=[[["번호", "이름", "과목"], *([a, b, "국어"] for a, b, _ in rows), *([a, b, "수학"] for a, b, _ in rows)]])
+    assert sum(p["kind"] == "학번" for p in twice.pairs) == 3
+    for side in ([1, 2, 3], [12000, 15000, 30000], [20110, 20110, 20215]):  # 출석번호, 금액, 사람이 달라도 같은 수
+        book, _ = masked(tables=[[["번호", "이름"], *([n, name] for n, (_, name, _) in zip(side, rows))]])
+        assert not [p for p in book.pairs if p["kind"] == "학번"], side
+
+
+def test_값이_들어갈_자리만_있는_양식의_옆_이름표는_이름이_아니다():
+    for grid in ([["이름", "{{이름}}"], ["강좌", "{{강좌}}"], ["시작일", "{{시작일}}"]],
+                 [["이름", "{{이름}}", "학번", "{{학번}}"], ["강좌", "{{강좌}}", "시작일", "{{시작일}}"]],
+                 [["이름", "강좌", "시작일"], ["{{이름}}", "{{강좌}}", "{{시작일}}"]]):
+        book = privacy.Book()
+        privacy.find(book, [], [grid])
+        assert not book.pairs, grid
+    book = privacy.Book()
+    privacy.find(book, [], [[["이름", "{{이름}}"], ["김민준", ""], ["이서연", ""]]])
+    assert {p["real"] for p in book.pairs} == {"김민준", "이서연"}
+
+
+def test_한_글자씩_띄어_쓴_제목은_이름이_아니고_그_옆의_이름은_가린다():
+    for title in ("결 석 신 고 서", "가 정 통 신 문", "현 장 체 험 학 습 신 청 서", "임 명 장", "추 천 서", "출 결 확 인 서"):
+        book = privacy.Book()
+        privacy.find(book, [title, "아래와 같이 신청합니다."], [])
+        assert not book.pairs, title
+    for text, name in {"홍 길 동": "홍 길 동", "위 임 장\n김 서 연": "김 서 연", "위 임 장   박 서 연": "박 서 연", "상 장\n3학년 2반 권 수 아\n위 학생은 성실하므로 상장을 줍니다": "권 수 아",
+                       "확 인 자 최 민 준 인": "최 민 준"}.items():
+        book = privacy.Book()
+        privacy.find(book, [text], [])
+        assert name in {p["real"] for p in book.pairs}, text
+
+
+def test_교사_명단의_이름은_교사로_적는다():
+    for name, kind in {"교사 명단": "교사", "교직원 연락처": "교사", "명단": "학생", "교사별 수강 명단": "학생", "담임 상담 명단": "학생", "교사 추천 명단": "학생"}.items():
+        book = privacy.Book()
+        privacy.find(book, [name], [[["이름", "담당"], ["김민준", "국어"], ["이서연", "수학"]]], ([0], [0]))
+        assert {p["kind"] for p in book.pairs} == {kind}, name
+
+
+def test_날짜와_붙어_읽힌_시각은_계좌번호가_아니다():
+    """영수증 사진에서 읽은 글은 날짜와 시각 사이의 빈칸이 자주 사라진다."""
+    for text, real in {"가온마트 일시 2026-10-0815:12 생수 24": set(), "늘봄문구 2026-10-2109:14:33": set(), "입금 110-123-456789:50,000원": {"110-123-456789"}, "농협 302-1234-5678-91:30000": {"302-1234-5678-91"}, "입금 계좌 2026-10-081512": {"2026-10-081512"}, "농협 302-1234-5678-91": {"302-1234-5678-91"}}.items():
+        book = privacy.Book()
+        privacy.find(book, [text], [])
+        assert {p["real"] for p in book.pairs} == real, text
+
+
+def test_나_도재희의_나는_이름에_넣지_않고_띄어_쓴_성은_넣는다(tmp_path):
+    def found(text):
+        path = tmp_path / "이름표.json"
+        path.unlink(missing_ok=True)
+        privacy.Book(path).save()
+        privacy.send(str(path), True, {"text": text}, [])
+        return [p["real"] for p in privacy.Book(path).pairs]
+
+    assert found("1반부터 9반까지고 28매씩 9묶음, 출제는 나 도재희. 4번은 5월") == ["도재희"]
+    assert found("담당 김 빛나라.") == ["김 빛나라"]
+    assert found("검토는 이 도윤.") == ["이 도윤"]
+    assert found("학생 강 나은비, 학생 박 나은비") == ["강 나은비", "박 나은비"]
+
+
+def test_파워포인트의_줄바꿈_앞뒤에_적힌_이름도_가린다(tmp_path):
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    slide.shapes.title.text = "참석\v이서연\v학번 20315"
+    slide.placeholders[1].text = "학생 박도윤\v늦음"
+    deck.save(tmp_path / "명단.pptx")
+    (tmp_path / "desk").mkdir()
+    out = privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(tmp_path / "명단.pptx"), "name": "명단.pptx", "folder": str(tmp_path / "desk")}])
+    lines = privacy.extract(tmp_path / "desk" / out["files"][0]["name"])[0][:2]
+    assert re.fullmatch(r"참석\n\[학생\d\]\n학번 \[학번\d\]", lines[0]) and re.fullmatch(r"학생 \[학생\d\]\n늦음", lines[1])
+
+
+@pytest.mark.parametrize("text", ["너는 아테나다.", "너는 아테나다.\n늘 짧게 답한다. 답은 세 줄로 쓴다.", "네 이름은 아테나다. 결론부터 말한다.", "나는 헤르메스다."])
+def test_말투에_적은_앱의_이름은_사람_이름이_아니다(text):
+    book = privacy.Book()
+    privacy.find(book, [text], [])
+    assert book.pairs == []
+
+
+@pytest.mark.parametrize("ext", [".csv", ".xlsx"])
+def test_성과_한_글자_이름을_두_칸에_나눠_적어도_이름_칸을_가린다(tmp_path, ext):
+    rows = [["번호", "성", "이름", "메모"], [1, "표", "지율", "솔직함"], [2, "김", "솔", "솔 이야기"], [3, "이", "준", "준비"]]
+    source, placed, target = tmp_path / ("가" + ext), tmp_path / "자료", tmp_path / ("나" + ext)
+    if ext == ".csv":
+        source.write_text("\n".join(",".join(map(str, row)) for row in rows), encoding="utf-8")
+    else:
+        book = Workbook()
+        for row in rows:
+            book.active.append(row)
+        book.save(source)
+    privacy.send(str(tmp_path / "이름표.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(placed)}])
+    made = privacy.extract(placed / source.name)[1][0]
+    assert not {"지율", "솔", "준"} & {row[2] for row in made} and [row[3] for row in made[1:]] == ["솔직함", "솔 이야기", "준비"]
+    privacy.receive(str(tmp_path / "이름표.json"), {}, [{"path": str(placed / source.name), "target": str(target)}])
+    assert privacy.extract(target)[1] == privacy.extract(source)[1]
+
+
+def _split_sheet(folder, name, rows):
+    (folder / name).write_text("\n".join(",".join(row) for row in [["성", "이름", "메모"], *rows, ["표", "지율", "가"]]), encoding="utf-8")
+    return [{"path": str(folder / name), "name": name, "folder": str(folder / "자료")}]
+
+
+def _cells(out):
+    return [row.split(",")[1] for row in out["files"][0]["text"].split("\n")[1:]]
+
+
+def test_한_글자_이름이_같은_두_학생에게_한_표시를_주지_않는다(tmp_path):
+    out = privacy.send(str(tmp_path / "이름표.json"), True, {}, _split_sheet(tmp_path, "가.csv", [["김", "솔", "가"], ["한", "솔", "나"]]))
+    pairs = {p["fake"]: p["real"] for p in json.loads((tmp_path / "이름표.json").read_text(encoding="utf-8"))["pairs"]}
+    assert _cells(out)[0] == _cells(out)[1] and pairs[_cells(out)[0]] == "솔"
+    assert {real for fake, real in pairs.items() if fake.replace("이름", "") == _cells(out)[0]} == {"솔"}  # 누구의 것인지 모르는 칸을 김솔의 번호로 적지 않는다
+
+
+def test_한_글자_이름을_다른_일이나_성으로_먼저_알았어도_나눠_적은_표에서_가린다(tmp_path):
+    first, second = tmp_path / "하나.json", tmp_path / "둘.json"
+    privacy.send(str(first), True, {}, _split_sheet(tmp_path, "가.csv", [["김", "솔", "가"], ["박", "은", "나"]]))
+    (tmp_path / "조.csv").write_text("조,조원\n1,솔\n2,은", encoding="utf-8")
+    out = privacy.send(str(second), True, {}, [{"path": str(tmp_path / "조.csv"), "name": "조.csv", "folder": str(tmp_path / "자료")}], known=[str(first)])
+    assert not {"솔", "은"} & {*_cells(out)}
+    out = privacy.send(str(second), True, {}, _split_sheet(tmp_path, "나.csv", [["김", "솔", "가"], ["박", "은", "나"]]), known=[str(first)])
+    assert not {"솔", "은"} & {*_cells(out)}
+    third = str(tmp_path / "셋.json")
+    assert "은" not in privacy.send(third, True, {"text": "은 선생님께 여쭤봤다."}, [])["texts"]["text"]
+    out = privacy.send(third, True, {}, _split_sheet(tmp_path, "다.csv", [["김", "솔", "가"], ["박", "은", "나"]]))
+    assert not {"솔", "은"} & {*_cells(out)}
+    assert "은" not in privacy.send(third, True, {"text": "은 선생님께 다시"}, [])["texts"]["text"]
+
+
+def test_한_글자_이름이_같은_학생이_뒤의_자료에_나오면_앞_학생의_표시를_주지_않는다(tmp_path):
+    book = str(tmp_path / "이름표.json")
+    first = _cells(privacy.send(book, True, {}, _split_sheet(tmp_path, "가.csv", [["김", "솔", "가"]])))[0]
+    second = _cells(privacy.send(book, True, {}, _split_sheet(tmp_path, "나.csv", [["한", "솔", "나"]])))[0]
+    assert first != second and "솔" not in (first, second)
+    assert privacy.receive(book, {"text": f"{first}, {second}"}, [])["texts"]["text"] == "솔, 솔"
+
+
+@pytest.mark.parametrize("text", ["번호\t성\t이름\n1\t김\t솔\n2\t이\t안", "| 번호 | 성 | 이름 |\n|---|---|---|\n| 1 | 김 | 솔 |\n| 2 | 이 | 안 |", "번호,성,이름\n1,김,솔\n2,이,안"])
+def test_말에_붙인_표의_나뉜_이름도_가린다(tmp_path, text):
+    book, text = str(tmp_path / "이름표.json"), "이 명단으로 자리표 만들어 줘\n" + text
+    out = privacy.send(book, True, {"text": text}, [], hints={"text": "typed"})
+    assert not re.search("[솔안]", out["texts"]["text"]) and privacy.receive(book, out["texts"], [])["texts"]["text"] == text
+
+
+@pytest.mark.parametrize("rows, names", [
+    ([["성명", None], ["김", "솔"], ["이", "안"]], {(1, 1): ("김", "솔"), (2, 1): ("이", "안")}),
+    ([["성(姓)", "명(名)"], ["김", "솔"]], {(1, 1): ("김", "솔")}),
+    ([["한글 성", "한글 이름", "영문 성", "영문 이름"], ["김", "솔", "KIM", "SOL"]], {(1, 1): ("김", "솔")}),
+    ([["학생 성", "학생 이름", "보호자 성", "보호자 이름"], ["김", "솔", "이", "안"]], {(1, 1): ("김", "솔"), (1, 3): ("이", "안")}),
+    ([["성", "이름", "보호자 성명"], ["김", "솔", "이안"]], {(1, 1): ("김", "솔")}),
+    ([["성명", None], ["김솔", "결석"], ["이안", None]], {}),
+    ([["성(별)", "이름"], ["남", "김솔"], ["여", "이안"]], {}),
+    ([["물품", "수량", "단위"], ["의자", 4, "명"]], {}),
+])
+def test_머리글이_조금_달라도_나뉜_성과_이름을_잇는다(rows, names):
+    assert privacy.split_names(rows) == names
+
+
+def test_풀이할_말_없이_이로_끝나는_이름은_이까지_이름이다():
+    found = lambda text: {p["real"] for p in masked(text)[0].pairs}
+    assert found("못 온 사람: 옥마루(출장) 탁봄이(병가) 변아라(연가)") == {"옥마루", "탁봄이", "변아라"}
+    assert "김솔" in found("김솔이 결석했다.") and "김솔" in found("온 사람: 김솔이, 이민준\n김솔은 늦게 왔다.")
+
+
+def test_여러_사람_곁에_똑같이_적힌_금액은_학번이_아니다(tmp_path):
+    (tmp_path / "걷은 돈.csv").write_text("이름,금액\n길로운,5000\n함초롬,5000\n선유담,5000", encoding="utf-8")
+    out = privacy.send(str(tmp_path / "이름표.json"), True, {}, [{"path": str(tmp_path / "걷은 돈.csv"), "name": "걷은 돈.csv", "folder": str(tmp_path / "자료")}])
+    assert out["files"][0]["text"].count("5000") == 3 and out["count"] == {"학생": 3}
+    assert not re.search(r"\d{4}", privacy.send(str(tmp_path / "둘.json"), True, {"text": "길로운 2315\n함초롬 2316\n선유담 2317"}, [])["texts"]["text"])
+
+
+@pytest.mark.parametrize("text", ["멘티,번호,멘토\n이서연,2315,김민준\n박도윤,2315,김민준\n최유나,2315,김민준", "조장 이서연, 2315 김민준\n박도윤, 2315 김민준\n최유나, 2315 김민준"])
+def test_여러_사람_사이에_적혀도_늘_같은_사람_곁에_있는_번호는_학번이다(tmp_path, text):
+    out = privacy.send(str(tmp_path / "이름표.json"), True, {"text": text}, [])["texts"]
+    assert "2315" not in out["text"] and out["text"].count("[학번1]") == 3
+    assert privacy.receive(str(tmp_path / "이름표.json"), out, [])["texts"]["text"] == text
+
+
+def test_줄이_아주_긴_글에서도_붙여_쓴_이름을_찾느라_같은_줄을_거듭_읽지_않는다(monkeypatch):
+    text = " ".join(f"성장{word} 이야기를 적는다." for word in ["판", "통", "기", "세", "률", "점", "형", "담"])
+    book, names, read = privacy.Book(), privacy.ner.Names([text]), []
+    monkeypatch.setattr(privacy.ner, "Names", lambda texts, make=privacy.ner.Names: read.append(texts) or make(texts))
+    privacy.joined(book, names, {"성장"})
+    assert len(read) == 1
+
+
+@pytest.mark.parametrize("text", ["010·1234·5678", "010/1234/5678", "010)1234~5678", "10-1234-5678"])
+def test_다르게_적은_휴대전화도_가린다(text):
+    assert "5678" not in masked(f"어머니 {text} 저녁에")[1][0]
+
+
+@pytest.mark.parametrize("text", ["평균 959.9912345678901", "넓이는 3.1415926535897", "평균 3.2083333333333335"])
+def test_계산한_값의_긴_소수는_주민번호가_아니다(text):
+    assert masked(text)[1][0] == text
+    assert "9912311234567" not in masked("번호 9912311234567")[1][0] and "0901013234567" not in masked("1.0901013234567 김민준")[1][0]
+
+
+@pytest.mark.parametrize("text", ["457200 1143000", "좌표 457200 1143000 914400 685800", "4572001143000"])
+def test_생년월일로_시작하지_않는_수_둘은_주민번호가_아니다(text):
+    assert masked(text)[1][0] == text
+
+
+@pytest.mark.parametrize("text", ["100304 3123456", "1003043123456", "100304-3123456", "457200-1143000", "１００３０４ ３１２３４５６"])
+def test_구분_글자가_없거나_다르게_적은_주민번호도_가린다(text):
+    assert masked(text)[1][0] == "[주민번호1]"
+
+
+def test_숫자_칸에_붙여_적은_주민번호는_머리글이_달라도_가린다(tmp_path):
+    """엑셀은 붙여 적은 주민번호를 수로 두고 07년생의 앞 0을 뺀다."""
+    from openpyxl import Workbook, load_workbook
+    rows = [["이름", "외국인등록번호", "금액"], ["강솔빛", 1003047123456, 4572001143000], ["한누리", 703153123456, 250000000000]]
+    book = Workbook()
+    for row in rows:
+        book.active.append(row)
+    book.save(tmp_path / "명단.xlsx")
+    out = privacy.send(str(tmp_path / "이름표.json"), True, {}, [{"path": str(tmp_path / "명단.xlsx"), "name": "명단.xlsx", "folder": str(tmp_path / "자료")}])
+    assert [[c.value for c in row[1:]] for row in load_workbook(tmp_path / "자료" / "명단.xlsx").active][1:] == [["[주민번호1]", 4572001143000], ["[주민번호2]", 250000000000]]
+    assert "1003047123456" not in out["files"][0]["text"]
+
+
+def test_바코드는_88년생_생년월일로_읽혀도_주민번호가_아니다(tmp_path):
+    from openpyxl import Workbook, load_workbook
+    codes = [8801043100014, 8801062200023, 8801117300036, 8801094400040, 8801056500054, 8801073600065]
+    book = Workbook()
+    for row in [["품명", "바코드"], *(["공책", code] for code in codes)]:
+        book.active.append(row)
+    book.save(tmp_path / "물품.xlsx")
+    privacy.send(str(tmp_path / "이름표.json"), True, {}, [{"path": str(tmp_path / "물품.xlsx"), "name": "물품.xlsx", "folder": str(tmp_path / "자료")}])
+    assert [row[1].value for row in load_workbook(tmp_path / "자료" / "물품.xlsx").active][1:] == codes
+    text = f"공책,{codes[0]}"
+    assert masked(text)[1][0] == text
+    assert masked("비고 8801042000005")[1][0] == "비고 [주민번호1]"  # 끝자리가 바코드의 검사 숫자와 다르다
+    assert masked("비고 8805051000120")[1][0] == "비고 [주민번호1]"  # 바코드의 검사 숫자에도 맞지만 주민번호의 것에도 맞는다
+
+
+def test_점수를_적는_열에_낀_말은_이름이_아니다(tmp_path):
+    """'결시'가 [학생1]이 되면 AI가 결시생을 0점으로 셈한다."""
+    rows = [[str(n), *(str((n * k) % 5 + 1) for k in range(1, 21))] for n in range(1, 21)]
+    rows[11] = ["12", "결시", *[""] * 19]
+    (tmp_path / "응답.csv").write_text("\n".join(",".join(row) for row in [["번호", *(f"{k}번" for k in range(1, 21))], *rows]), encoding="utf-8")
+    out = privacy.send(str(tmp_path / "이름표.json"), True, {"text": "결시는 빼고 셈해 줘"}, [{"path": str(tmp_path / "응답.csv"), "name": "응답.csv", "folder": str(tmp_path / "자료")}])
+    assert "12,결시," in out["files"][0]["text"] and out["texts"]["text"] == "결시는 빼고 셈해 줘" and out["count"] == {}
+    # 수가 많은 열이라도 이름표 곁이나 이름 칸에 적힌 사람은 가린다
+    card = [["학번", "20301"], ["나이", "17"], ["키", "165"], ["교실", "302"], ["담임", "마리아"], ["인원", "23"]]
+    assert "마리아" in [p["real"] for p in masked(tables=[card])[0].pairs]
+    same = [["번호", "이름", "1차"], ["1", "강솔", "80"], ["2", "이나래", "70"], ["3", "강솔", ""], ["4", "박다솜", "90"]]
+    assert "강솔" in [p["real"] for p in masked(tables=[same])[0].pairs]
+
+
+@pytest.mark.parametrize("name", ["다니엘", "응우옌", "알리나", "초롱"])
+def test_번호_사이에_이름_하나만_적은_열에서도_모델이_뚜렷이_본_이름은_가린다(name):
+    """모둠장을 번호로 적다가 한 칸만 이름으로 적은 표. 앞뒤가 수뿐이라고 빼면 성으로 시작하지 않는 이름이 그대로 나간다."""
+    rows = [["모둠", "모둠장", "점수"], *([str(n), str(n * 3 + 2), str(60 + n * 7 % 40)] for n in range(1, 9))]
+    rows[5][1] = name
+    assert name in [p["real"] for p in masked(tables=[rows])[0].pairs]
+
+
+def test_이름_칸이_있는_점수표에_낀_말은_모델이_뚜렷이_보아도_이름이_아니다():
+    """모둠장이 될 학생은 이름 칸에도 있다. 이름 옆 점수 칸의 '공결'은 그 학생의 일이다."""
+    people = ["강솔", "이나래", "박다솜", "최유담", "김하람", "정보름", "조은샘", "한가람"]
+    for word in ("공결", "병가", "공란", "미수강"):
+        rows = [["번호", "이름", "1차", "2차"], *([str(n), name, str(60 + n * 7 % 40), str(50 + n * 11 % 50)] for n, name in enumerate(people, 1))]
+        rows[3][2] = rows[6][3] = word
+        assert {p["real"] for p in masked(tables=[rows])[0].pairs} == set(people)
+
+
+def test_이름이_많아도_표시를_펼_때마다_이름표를_훑지_않는다():
+    """5,000줄 명단을 되돌리는 데 15초가 걸리던 것. 표시 하나마다 이름표 전체를 베꼈다."""
+    class Table(dict):
+        def __iter__(self):
+            raise AssertionError("이름표를 처음부터 훑었다")
+
+    book = privacy.Book()
+    book.add("김민준", "이름")
+    book.add("이서연", "이름")
+    book._fake = Table(book._fake)
+    assert book.unmask("[학생 1]과 [학생2], [학생 9]") == "김민준과 이서연, [학생 9]"
+    assert book.unknown("[학생1]과 [학생9]") == ["[학생9]"]
+
+def test_반과_번호로_부른_학생은_가려_둔_학번과_같은_번호로_이어진다(tmp_path):
+    book, rows = str(tmp_path / "b.json"), [["학번", "성명"], [30203, "박서연"], [30317, "김하늘"], [30310, "이도윤"]]
+    wb = Workbook()
+    for row in rows:
+        wb.active.append(row)
+    wb.save(tmp_path / "명단.xlsx")
+    given = [{"path": str(tmp_path / "명단.xlsx"), "name": "명단.xlsx", "folder": str(tmp_path / "자료")}]
+    said = "3반 17번은 빼고 3반10번은 넣기. 2반 9번은 모르는 번호"
+    sent = privacy.send(book, True, {"말": said}, given)
+    marks = re.findall(r"\[학번자리(\d+)\]", sent["texts"]["말"])
+    assert len(marks) == 2 and "2반 9번은" in sent["texts"]["말"]  # 가려 둔 학번에 없는 자리는 표의 반, 번호 칸처럼 그대로 보낸다
+    page = load_workbook(tmp_path / "자료" / "명단.xlsx").active
+    assert [page.cell(3, 1).value, page.cell(4, 1).value] == [f"[학번{n}]" for n in marks]  # 표시만 보고도 같은 사람의 줄을 찾는다
+    again = privacy.send(book, True, {"말": "2반 3번도 넣기"}, [])["texts"]["말"]
+    assert again == f"[학번자리{re.search(r'[0-9]+', page.cell(2, 1).value)[0]}]도 넣기"  # 나중에 쓴 말도 잇는다
+    assert privacy.Book(book).unmask(sent["texts"]["말"]) == said
+
+
+def test_명단에_없는_반과_번호는_그대로_보내고_곁의_이름과_생일은_가린다(tmp_path):
+    book, said = str(tmp_path / "b.json"), "김하늘 / 3반 17번 / 2008.03.04, 6반 2번은 결석"
+    sent = privacy.send(book, True, {"말": said}, [])["texts"]["말"]
+    assert "3반 17번" in sent and "6반 2번은 결석" in sent and "김하늘" not in sent and "2008" not in sent
+    assert privacy.Book(book).unmask(sent) == said
+
+
+def test_다른_학년에_같은_자리가_있으면_누구인지_잇지_않는다():
+    book = privacy.Book()
+    for value, kind in (("20317", "학번"), ("30317", "학번"), ("3반 17번", "번호")):
+        book.add(value, kind)
+    book.align([], 0)
+    assert book.mask("3반 17번") == "3반 17번"
+    book = privacy.Book()
+    book.taken = "2학년 3반 17번과 3반 10번"
+    for value, kind in (("30317", "학번"), ("30310", "학번"), ("3반 17번", "번호"), ("3반 10번", "번호")):
+        book.add(value, kind)
+    book.align([], 0)
+    assert book.mask(book.taken) == "2학년 3반 17번과 [학번자리2]"  # 적힌 학년이 다르면 3학년의 그 학생이 아니다
+    for said, linked in (("2-3반 17번", False), ("고2 3반 17번", False), ("2학년(3반 17번)", False), ("2학년의 3반 17번", False), ("고3 3반 17번", True), ("3-3반 17번", True), ("1학년은 빼고 3반 17번", True)):
+        book = privacy.Book()
+        book.taken = said
+        book.add("30317", "학번")
+        book.add("3반 17번", "번호")
+        book.align([], 0)
+        assert ("[학번자리1]" in book.mask(said)) == linked, said
+
+
+def test_다른_반의_번호_속에_든_반과_번호를_그_학생으로_바꾸지_않는다():
+    book = privacy.Book()
+    book.add("30105", "학번")
+    book.taken = said = "1반 5번이 11반 5번과 다툼"
+    for value in ("1반 5번", "11반 5번"):
+        book.add(value, "번호")
+    book.align([], 0)
+    assert book.mask(said) == "[학번자리1]이 11반 5번과 다툼"
+
+
+def test_학년_뒤에_빈칸이_길게_이어진_표도_금방_본다():
+    book = privacy.Book()
+    book.taken = "3학년" + ("," * 25 + "\n") * 2000
+    began = time.perf_counter()
+    book.align([], 0)
+    assert time.perf_counter() - began < 2
+
+
+def test_이은_반과_번호_옆의_생일도_가린다(tmp_path):
+    book, wb = str(tmp_path / "b.json"), Workbook()
+    for row in [["학번", "성명"], [30203, "박서연"], [30317, "김하늘"], [30310, "이도윤"]]:
+        wb.active.append(row)
+    wb.save(tmp_path / "명단.xlsx")
+    privacy.send(book, True, {"말": "3반 17번은 빼 주세요"}, [{"path": str(tmp_path / "명단.xlsx"), "name": "명단.xlsx", "folder": str(tmp_path / "자료")}])
+    assert "2008" not in privacy.send(book, True, {"말": "김하늘 / 3반 17번 / 2008.03.04"}, [])["texts"]["말"]
+
+
+def test_표에_적힌_보통_명사는_이름으로_가리지_않는다():
+    """현장학습 회신의 알레르기 칸에 적힌 '땅콩'이 학생이 되던 것."""
+    assert [masked(text)[1][0] for text in ("| 알레르기 | 땅콩 |", "제곱근의 뜻을 설명함")] == ["| 알레르기 | 땅콩 |", "제곱근의 뜻을 설명함"]
+    grid = [["낸 날", "이름", "참가", "알레르기", "보호자 전화"], ["2026-12-19", "송선우", "참가", "없어요", "010-5327-2922"], ["2026-12-21", "서슬기", "참가", "땅콩", "010-6281-7219"],
+            ["2026-12-18", "전은찬", "참가", None, "010-9499-7322"]]
+    assert {p["real"] for p in masked(tables=[grid])[0].pairs if p["kind"] in privacy.PERSON} == {"송선우", "서슬기", "전은찬"}
+
+
+@pytest.mark.parametrize("text, name", [("오늘 하늘이가 결석했다.", "하늘"), ("보람이는 발표를 잘한다.", "보람"), ("땅콩 학생이 발표했다.", "땅콩"),
+                                        ("오늘 지은이가 결석했다.", "지은"), ("이름: 겨울", "겨울"), ("성명 : 개천", "개천"), ("학생명: 가창", "가창")])
+def test_보통_명사와_같은_이름도_흔한_이름이거나_호칭이나_이름표가_붙으면_가린다(text, name):
+    assert name not in masked(text)[1][0]
+
+
+def test_모델이_덜_확신해도_이름으로도_쓰는_말과_명단의_이름은_가린다(monkeypatch):
+    monkeypatch.setattr(privacy, "NOUN_SURE", 1.1)  # 모델이 얼마나 확신하든 사전을 본다
+    assert "하늘" not in masked("오늘 하늘이가 결석했다.")[1][0]
+    book = privacy.Book()
+    book.add("땅콩", "이름", "학생")
+    privacy.find(book, ["| 알레르기 | 땅콩 |"], [])
+    assert "땅콩" not in book.mask("| 알레르기 | 땅콩 |")
+
+
+def test_앞말의_끝_글자를_다음_이름의_성으로_읽지_않는다():
+    book = privacy.Book()
+    for name in ("김민준", "이서연", "고하준"):
+        book.add(name, "이름")
+    book.link_given()
+    for text, made in (("김민준이 서연이를 밀쳤다.", "[학생1]이 [학생이름2]이를 밀쳤다."), ("그만하라고 하준이가 말했다.", "그만하라고 [학생이름3]이가 말했다."), ("이 서연, 이\u00a0서연", "[학생2], [학생2]"), ("학생이서연", "학생[학생2]")):
+        assert book.mask(text) == made
+    book.add("박서연", "이름")
+    book.link_given()
+    assert "[학생2]" not in book.mask("박서연 학생 상담. 김민준이 서연이를 놀렸다.")  # 어느 서연인지 모른다
+
+
+@pytest.mark.parametrize("gap", ["  ", "    ", "\u3000"])
+def test_이름_칸에_벌려_적은_두_글자_이름을_가린다(gap):
+    book = masked(tables=[[["번호", "성명"], [1, f"김{gap}솔"], [2, "도하윤"], [3, f"이{gap}안"], [4, f"민{gap}채원"], [5, gap.join("박시우")]]])[0]
+    assert all(book.mask(name) != name and not re.search("[가-힣]", book.mask(name).replace("학생", "")) for name in (f"김{gap}솔", f"이{gap}안", f"민{gap}채원", gap.join("박시우"), "김솔"))
+
+
+def test_벌려_적은_두_글자_이름을_다른_말의_토막에서_찾지_않는다():
+    book = masked(tables=[[["번호", "성명"], [1, "이 안"], [2, "김민준"], [3, "도하윤"]]])[0]
+    assert book.mask("학생이 안내문을 읽고 이 안내도와 이 안에 적었다.") == "학생이 안내문을 읽고 이 안내도와 이 안에 적었다."
+    assert "이 안" not in book.mask("| 이 안 | 결석 |")
+    assert masked(tables=[[["번호", "성명"], [1, "이 서연"], [2, "김민준"]]])[0].mask("김민준이 서연이를 불렀다. 이 서연이가 왔다.") == "[학생3]이 [학생이름2]이를 불렀다. [학생1]이가 왔다."
+
+
+def test_이름과_한_칸에_적은_학번을_가린다(tmp_path):
+    people = [("도하윤", 1), ("민채원", 2), ("박시우", 3), ("서도현", 4)]
+    for name, write in (("다섯.csv", lambda n, k: f"203{k:02} {n}"), ("붙임.csv", lambda n, k: f"23{k:02}{n}"), ("뒤.csv", lambda n, k: f"{n}23{k:02}"), ("밑줄.csv", lambda n, k: f"23{k:02}_{n}")):
+        path = tmp_path / name
+        path.write_text("타임스탬프,학번과 이름,참가\n" + "".join(f"2026. 3. {k} 오후 1:10:1{k},{write(n, k)},참가\n" for n, k in people), encoding="utf-8")
+        out = privacy.send(str(tmp_path / f"{name}.json"), True, {}, [{"path": str(path), "name": name, "folder": str(tmp_path / "사본")}])
+        made = (tmp_path / "사본" / out["files"][0]["name"]).read_text(encoding="utf-8")
+        assert not [k for n, k in people if f"3{k:02}" in made or n in made], made
+
+
+def test_이름에_붙은_금액과_날짜와_쪽수는_학번이_아니다():
+    for text in ("김민준2301원", "김민준2315점", "3000김민준", "김민준_1000", "2301쪽 김민준", "20261225_김민준", "김민준_2026", "1200김민준"):
+        book = privacy.Book()
+        book.add("김민준", "이름")
+        privacy.find(book, [text], [])
+        assert [p["real"] for p in book.pairs] == ["김민준"], text
+
+
+@pytest.mark.parametrize("text, made", [
+    ("도하윤 학생이 경기 성남시 분당구 정자동 178-1 우성아파트 101동 1203호로 이사했습니다.", "[학생1] 학생이 [주소1]로 이사했습니다."), ("집은 서울 강남구 역삼동 823-4입니다.", "집은 [주소1]입니다."),
+    ("집은 전남 담양군 금성면 원율리 122입니다.", "집은 [주소1]입니다."), ("집은 제주시 연동 312-1 삼다빌 302호", "집은 [주소1]"), ("집은 서울시 양천구 목동 12-3번지", "집은 [주소1]"),
+    ("집은 서울 강남구 대치동 178-1, 101동 1203호", "집은 [주소1]"), ("집은 서울 강남구 대치동 178-1. 3월에 이사", "집은 [주소1]. 3월에 이사")])
+def test_글_속의_지번_주소를_가린다(text, made):
+    assert masked(text)[1] == [made]
+
+
+@pytest.mark.parametrize("text", [
+    "3학년 178-1", "수학 2-1 단원", "정자동 도서관", "성남시 정자동 도서관 3층", "탐구 활동 1", "탐구 활동 2-1", "주제탐구 활동 2-1", "다시 탐구 활동 123", "연구 활동 12", "친구 이동 3",
+    "분당구 정자동 3개 학교", "성남시 분당구 정자동 2026년 행사", "강남구 대치동 120명", "성남시 분당구 학생 수가 1200", "서울시 강남구 우리 12", "역시 정리 2", "성남시 분당구 정자동 10분 거리",
+    "서울 강남구 대치동 3,000세대", "서울 강남구 대치동 10:00 집합", "장소는 경기 성남시 분당구 정자동 2027. 3. 2. 오후", "서울 강남구 대치동 120~130명", "서울 강남구 대치동 45%"])
+def test_주소가_아닌_말은_지번으로_보지_않는다(text):
+    assert not [p for p in masked(text)[0].pairs if p["kind"] == "주소"]
+
+
+@pytest.mark.parametrize("title", ["영문 성명", "영문명", "영문 이름", "영문 성명(여권)", "성명(영문)", "English Name", "Name"])
+def test_영문_이름_칸의_이름을_가린다(title):
+    names = ["DO HAYUN", "Seo Do-hyun", "Shin, Jiho", "LEE DEUN"]
+    book = masked(tables=[[["번호", "성명", title], *[[n, real, roman] for n, (real, roman) in enumerate(zip(("도하윤", "서도현", "신지호", "이든"), names), 1)]]])[0]
+    assert [re.sub(r"\[학생\d+\]", "", book.mask(name)) for name in names] == [""] * 4
+
+
+@pytest.mark.parametrize("title", ["영문명", "영문 이름", "Name"])
+def test_사람_이름_칸이_없는_표의_영문명은_이름이_아니다(title):
+    assert not masked(tables=[[["과목", title], ["과학", "SCIENCE"], ["미술", "Fine Art"]]])[0].pairs
+
+
+@pytest.mark.parametrize("josa, right", [("으로부터", ("으로부터", "로부터", "로부터")), ("으로서", ("으로서", "로서", "로서")), ("이라는", ("이라는", "이라는", "라는")), ("이라며", ("이라며", "이라며", "라며")),
+                                         ("이라도", ("이라도", "이라도", "라도")), ("이며", ("이며", "이며", "며")), ("으로서의", ("으로서의", "로서의", "로서의"))])
+def test_이름_뒤의_긴_조사도_맞춘다(josa, right):
+    book = privacy.Book()
+    names = "김민준", "박하늘", "이서아"
+    for name in names:
+        book.add(name, "이름")
+    for said in {josa, right[2]}:
+        assert [book.unmask(f"[학생{n}]{said} 말") for n in (1, 2, 3)] == [f"{name}{own} 말" for name, own in zip(names, right)]
+
+
+def test_보호자_성함_칸의_사람은_보호자다():
+    book = masked(tables=[[["학생 이름", "보호자 성함"], ["도하윤", "도상철"], ["민채원", "민경희"], ["박시우", "박재훈"]]])[0]
+    assert {p["real"]: p["kind"] for p in book.pairs if not p.get("given")} == {"도하윤": "학생", "민채원": "학생", "박시우": "학생", "도상철": "보호자", "민경희": "보호자", "박재훈": "보호자"}
+
+
+def test_AI가_더한_시트의_수식도_이름으로_바꾼_시트를_부른다(tmp_path):
+    source, book = tmp_path / "기록.xlsx", Workbook()
+    book.active.title = "도하윤"
+    book.active.append(["국어", 80])
+    book.create_sheet("민채원").append(["국어", 90])
+    book.save(source)
+    names = str(tmp_path / "이름표.json")
+    placed = tmp_path / "사본" / privacy.send(names, True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "사본")}])["files"][0]["name"]
+    made = load_workbook(placed)
+    first = made.create_sheet("요약", 0)
+    for title in made.sheetnames[1:]:
+        first.append([title, f"=SUM('{title}'!B1:B1)"])  # 표시를 시트 이름에 적은 꼴(〔학생1〕) 그대로
+    made.save(placed)
+    privacy.receive(names, {}, [{"path": str(placed), "target": str(tmp_path / "결과.xlsx")}])
+    back = load_workbook(tmp_path / "결과.xlsx")
+    assert [[cell.value for cell in row] for row in back["요약"]] == [["도하윤", "=SUM('도하윤'!B1:B1)"], ["민채원", "=SUM('민채원'!B1:B1)"]]
+
+
+@pytest.mark.parametrize("rows, left", [
+    ([["성명", "도하윤"], ["주소", "경기도 수원시 팔달구 정조로 12"], ["기간", "2026. 12. 28. ~ 12. 30."], ["목적", "역사 탐방"], ["비고", ""]], ["기간", "목적", "비고"]),
+    ([["성명", ""], ["주소", ""], ["기간", ""], ["신청 사유", ""]], ["기간", "신청 사유"]),
+    ([["성명", "도하윤"], ["이메일", "hayun@korea.kr"], ["과정", "인공지능 수업 설계"]], ["과정"]),
+    ([["학생", "성명", "도하윤"], ["", "주소", "경기도 수원시 팔달구 정조로 12"], ["기간", "2026. 12. 28. ~ 12. 30.", ""]], ["2026. 12. 28. ~ 12. 30."]),
+    ([["학생", "연락처", "010-2345-6101"], ["기간", "2026. 12. 28.(월) ~ 12. 30.(수)", ""]], ["2026. 12. 28.(월) ~ 12. 30.(수)"]),
+    ([["학생", "생년월일", "2010. 3. 5."], ["금액", "1,234,560원", ""]], ["1,234,560원"]),
+])
+def test_옆에_적는_양식의_아래_칸은_주소나_연락처가_아니다(rows, left):
+    book = masked(tables=[rows])[0]
+    assert [book.mask(word) for word in left] == left
+    assert not rows[1][-1] or book.mask(rows[1][-1]) != rows[1][-1] or rows[1][-1] in left
+    assert not rows[0][-1] or book.mask(rows[0][-1]) != rows[0][-1]
+
+
+@pytest.mark.parametrize("rows, hidden", [
+    ([["이름", "주소"], ["도하윤", "한솔마을"], ["민채원", "센트럴파크"]], ["한솔마을", "센트럴파크"]),
+    ([["이름", "주소", "비고"], ["도하윤", "수원시 팔달구", ""], ["민채원", "한솔마을", "전입"]], ["수원시 팔달구", "한솔마을"]),
+    ([["주소"], ["매탄동"], ["한빛아파트 101동 1203호"], ["한솔마을"]], ["매탄동", "한빛아파트 101동 1203호", "한솔마을"]),
+    ([["이름", "주소", "봉사활동"], ["도하윤", "경기도 수원시 팔달구 정조로 12", "도서관"], ["민채원", "한솔마을", "급식"]], ["경기도 수원시 팔달구 정조로 12", "한솔마을"]),
+    ([["번호", "주소", "통학 거리"], ["1", "센트럴파크", "2km"], ["2", "한솔마을", "1km"]], ["센트럴파크", "한솔마을"]),
+    ([["번호", "주소", ""], ["1", "센트럴파크", "2km"], ["2", "한솔마을", "1km"]], ["센트럴파크", "한솔마을"]),
+    ([["이름", "이메일"], ["도하윤", "hayun01"], ["민채원", "chaewon.min"]], ["hayun01", "chaewon.min"]),
+])
+def test_명단의_주소_열은_주소_꼴이_아니어도_가린다(rows, hidden):
+    book = masked(tables=[rows])[0]
+    assert all(book.mask(word) != word for word in hidden)
+
+
+def test_문서_안에_자모로_풀려_적힌_이름도_가린다(tmp_path):
+    """맥에서 온 파일 이름을 붙여 넣은 문서에는 눈에 똑같이 보이는 풀린 글자가 있다."""
+    apart, desk, names = lambda text: normalize("NFD", text), tmp_path / "desk", ["남궁솔아", "탁은결", "방지유"]
+    book, deck, document = Workbook(), Presentation(), HwpxDocument.new()
+    book.active.title = apart("방지유 상담")
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    slide.shapes.title.text = apart(f"{names[0]} 활동지.hwp")
+    for n, name in enumerate(names):
+        book.active.cell(n + 1, 1, apart(f"{name} 활동지.hwp"))
+        document.add_paragraph(apart(f"{name} 활동지.hwp"))
+    book.save(tmp_path / "a.xlsx")
+    deck.save(tmp_path / "a.pptx")
+    document.save(tmp_path / "a.hwpx")
+    files = [{"path": str(tmp_path / f"a{ext}"), "name": f"a{ext}", "folder": str(desk)} for ext in (".xlsx", ".pptx", ".hwpx")]
+    out = privacy.send(str(tmp_path / "b.json"), True, {"text": ", ".join(f"{name} 학생" for name in names)}, files)
+    assert len(out["files"]) == 3
+    for file in out["files"]:
+        with zipfile.ZipFile(desk / file["name"]) as pack:
+            inside = normalize("NFC", unescape("".join(pack.read(n).decode("utf-8", "ignore") for n in pack.namelist() if n.endswith(".xml"))))
+        assert "활동지.hwp" in inside and not [name for name in names if name in inside], file["name"]
+
+
+@pytest.mark.parametrize("number", ["010-7731-\n4412", "010-\n7731-4412", "010-7731-\r\n4412"])
+def test_붙여_넣은_글에서_줄이_갈라진_번호도_가린다(tmp_path, number):
+    said = privacy.send(str(tmp_path / "b.json"), True, {"text": f"보호자 연락처는 {number} 입니다."}, [])["texts"]["text"]
+    assert "4412" not in said and "7731" not in said
+
+
+def test_찾는_주소에서_빈칸을_더하기로_적은_이름도_가린다(tmp_path):
+    out = privacy.send(str(tmp_path / "b.json"), True, {"text": "탁은결 학생 https://a.example/s?q=" + quote("탁") + "+" + quote("은결")}, [])
+    assert "%" not in out["texts"]["text"]
+
+
+@pytest.mark.parametrize("text", ["가훈은 誠實이다.", "誠實", "一日一善", "3반 6번,옹이레,一日一善,하루에 착한 일 하나", "積善之家必有餘慶", "家和萬事城을 붓으로 쓴다.", "安全", "張三李四", "온고지신 溫故知新\n옛것을 익히고 그것으로 새것을 앎", "오늘의 한자 河川 쓰기"])
+def test_한자로_적은_성어와_낱말은_이름이_아니다(text):
+    book = privacy.Book()
+    privacy.find(book, [text], [])
+    assert not [p["real"] for p in book.pairs if re.search("[一-鿿]", p["real"])]
+
+
+@pytest.mark.parametrize("text", ["김민준(金民俊) 학생은 독서 기록을 썼다.", "성명: 李瑞娟", "王小明 학생이 결석했다.", "오늘 朴道潤이 자기 이름을 붓으로 썼다.", "成始璄\n먹 갈기를 마쳤다."])
+def test_한자로_적은_이름은_가린다(text):
+    book = privacy.Book()
+    privacy.find(book, [text], [])
+    masked = book.mask(text)
+    assert not re.search("[一-鿿]", masked)
+    assert book.unmask(masked) == text
+
+
+@pytest.mark.parametrize("title", ["한자 이름", "성명(한자)"])
+def test_이름_열의_한자_이름은_모두_가린다(title):
+    book = privacy.Book()
+    privacy.find(book, [], [[["번호", title], ["1", "盧武鉉"], ["2", "許筠"], ["3", "田中太郎"]]])
+    assert {p["real"] for p in book.pairs} == {"盧武鉉", "許筠", "田中太郎"}
+
+
+def test_한자_뒤에_적은_뜻과_음은_이름이_아니다():
+    rows = [["번호", "한자", "답"], ["1", "江", "강 강"], ["2", "海", "바다 해"], ["3", "安", "편안 안"], ["4", "民", "백성 민"], ["5", "韓", "나라 한"]]
+    text = "\n".join(",".join(row) for row in rows)
+    book = masked(text, tables=[rows])[0]
+    assert not book.pairs
+    text = "江 강 강을 외운 아이: 男 김민준, 女 이서연, 韓 나라 한"
+    assert masked(text)[1][0] == "江 강 강을 외운 아이: 男 [학생1], 女 [학생2], 韓 나라 한"
+
+
+def test_등록_번호_열의_책_번호는_학번이_아니다():
+    books = [["등록 번호", "책 이름", "상태"], ["EH10230", "골목의 기후", "있음"], ["10231", "우리말 산책", "있음"], [10232, "빈집의 문장들", "있음"]]
+    lines = [str(v) for row in books for v in row]
+    assert not masked(*lines, tables=[books])[0].pairs
+    people = [["학번", "이름"], ["10231", "도하윤"]]
+    assert "10231" in masked(*lines, "10231", "도하윤", tables=[books, people])[0]._real
+    assert "10231" in masked("10231", "도하윤", tables=[[["등록번호", "성명"], ["10231", "도하윤"]]])[0]._real
+    lent = [["등록번호", "책 이름", "빌린 사람"], ["20415", "골목의 기후", "10231 도하윤"]]
+    assert {p["real"] for p in masked("20415", "10231 도하윤", tables=[lent])[0].pairs} == {"도하윤", "10231"}
+
+
+def test_이름_열_옆의_머리글은_이름이_아니다():
+    rows = [["맡은 일", "이름", "내선", "휴대전화"], ["교장", "빙이레", "101", ""], ["교감", "봉새론", "102", ""], ["보건", "호솔비", "122", ""]]
+    book = masked("보건실 내선이 바뀜", tables=[rows])[0]
+    assert "내선" not in book._real and {"빙이레", "봉새론", "호솔비"} <= {*book._real}
+    assert "도하윤" in masked(tables=[[["이름", "도하윤"], ["민채원", ""], ["서지안", ""]]])[0]._real
+
+
+def test_놓은_파일의_이름에_있던_보통_명사는_뒤늦게_이름으로_받지_않는다(tmp_path):
+    source, desk, book = tmp_path / "인계 메모.txt", tmp_path / "자료", str(tmp_path / "이름표.json")
+    source.write_text("붓과 먹을 챙긴다.", encoding="utf-8")
+    desk.mkdir()
+    file, = privacy.send(book, True, {"text": "이 파일 봐 줘"}, [{"path": str(source), "name": source.name, "folder": str(desk)}], hints={"text": "typed"})["files"]
+    assert file["name"] == source.name
+    out = privacy.send(book, True, {"tool": "3반 인계, 이서연, 김민준 결석"}, [], placed=[str(desk / source.name)])
+    assert out["texts"]["tool"] == "3반 인계, [학생1], [학생2] 결석" and (desk / source.name).exists()
+    privacy.send(book, True, {"text": "봐 줘"}, [], placed=[str(desk / source.name)], hide=["인계"])  # 교사가 가리라고 한 말은 가린다
+    assert not (desk / source.name).exists()
+
+
+def test_표의_칸에서_줄이_갈린_이름을_가리고_그대로_되돌린다(tmp_path):
+    path = tmp_path / "근무표.md"
+    path.write_text("| 요일 | 이름 | 자리 |\n|---|---|---|\n| 월 | 독고시<br>온 | 정문 |\n| 화 | 김민준 | 도서<br>관 |\n| 수 | 강솔<br>이슬 | 후문 |\n\n독고시온 선생님은 월요일에 섭니다.\n", encoding="utf-8")
+    lines, tables = privacy.extract(path)
+    text = "\n".join(lines)
+    book = privacy.Book()
+    privacy.find(book, lines, tables)
+    made = book.mask(text)
+    assert "<br>온" not in made and "독고시온" not in made and "도서<br>관" in made
+    assert book.unmask(made) == text
+    out = privacy.send(str(tmp_path / "이름표.json"), True, {}, [{"path": str(path), "name": path.name, "folder": str(tmp_path / "자료")}])
+    assert "<br>온" not in (tmp_path / "자료" / out["files"][0]["name"]).read_text(encoding="utf-8")
+
+
+def test_메모에서_담임과_나로_밝힌_드문_성의_이름을_가린다():
+    card = ["전입생 카드 메모", "- 번호는 우리 반 맨 끝 번호 다음. 빈 번호는 쓰지 않음", "- 양식 글과 칸은 그대로 두고 빈칸만", "- 여러 선생님이 돌려 보는 종이라는 것 잊지 않기", "- 담임 계시온, 날짜는 오늘"]
+    assert "계시온" not in masked(*card)[1][-1]
+    room = ["한문실을 서문가람 선생님한테 넘김. 나는 옹들샘", "열쇠는 앞문 둘, 뒷문 하나, 장 열쇠 하나"]
+    assert masked(*room)[1][0].endswith("나는 [교사2]")
+    for plain in ("나는 부자다", "담당 계획서", "담임 협의회, 부장 회의", "나는 후보다", "작성 도우미", "교사 연수비, 강사비"):
+        assert not masked(plain)[0].pairs
+
+
+@pytest.mark.parametrize("text", ["성명: \uf9e1瑞娟", "김민준(\uf90a民俊) 학생은 독서 기록을 썼다.", "오늘 \uf9e1道潤이 결석했다.", "张伟가 결석했다. 刘洋도 늦었다.", "张小红이 전학 왔다.", "田中太郎이 전학 왔다.", "전입생 田中花子, 佐藤さくら", "許筠이 결석했다."])
+def test_겹친_부호의_한자와_다른_나라의_한자_이름도_가린다(text):
+    """한글 자판에서 '이'를 바꾼 李와 '리'를 바꾼 李는 눈에는 같아도 다른 글자다."""
+    book, (made,) = masked(text)
+    assert not re.search("[一-鿿\uf900-\ufaffぁ-ヿ]", made)
+    assert book.unmask(made) == text
+
+
+def test_명렬표에_나란히_적은_한자_이름을_가린다():
+    rows = [["번호", "이름", "한자"], ["1", "김민준", "\uf90a民俊"], ["2", "허균", "許筠"], ["3", "옹이레", "邕怡來"]]
+    assert {"\uf90a民俊", "許筠", "邕怡來"} <= {*masked(tables=[rows])[0]._real}
+    rows = [["번호", "성명"], ["1", "\uf9e1瑞娟(이서연)"], ["2", "田中太郎(다나카 타로)"], ["3", "王伟(왕웨이)"], ["4", "佐藤さくら"], ["5", "許 筠"]]
+    assert {"\uf9e1瑞娟", "田中太郎", "王伟", "佐藤さくら", "許 筠"} <= {*masked(tables=[rows])[0]._real}
+
+
+@pytest.mark.parametrize("text", ["父 김민준 씨와 상담", "父 김민준 부 통화", "2-3 班 김민준 군 결석"])
+def test_한자_한_글자_뒤의_온전한_이름은_뜻과_음이_아니다(text):
+    assert "김민준" not in masked(text)[1][0]
+
+
+@pytest.mark.parametrize("text", ["저는 아테나입니다", "나는 아테나입니다", "저는 헤르메스입니다"])
+def test_에이전트가_자기를_소개한_말은_이름이_아니다(text):
+    assert not masked(text)[0].pairs
+
+
+def test_놓은_파일_이름의_다른_낱말에_든_이름은_뒤에도_가린다(tmp_path):
+    source, desk, book = tmp_path / "바다생물 탐구.txt", tmp_path / "자료", str(tmp_path / "이름표.json")
+    source.write_text("갯벌에 사는 생물을 적는다.", encoding="utf-8")
+    desk.mkdir()
+    file, = privacy.send(book, True, {"text": "이 파일 봐 줘"}, [{"path": str(source), "name": source.name, "folder": str(desk)}], hints={"text": "typed"})["files"]
+    assert file["name"] == source.name
+    assert "바다" not in privacy.send(book, True, {"tool": "3반 바다, 이서연, 김민준 결석"}, [], placed=[str(desk / source.name)])["texts"]["tool"]
+    assert (desk / source.name).exists()
+
+
+@pytest.mark.parametrize("titles", [["등록번호", "상담 내용"], ["관리번호", "직책"]])
+def test_물건의_번호라고_적지_않은_등록_번호는_학번으로_가린다(titles):
+    rows = [titles, ["10231", "교우 관계"], ["10232", "진로"]]
+    assert {"10231", "10232"} <= {*masked(*(v for row in rows for v in row), tables=[rows])[0]._real}
+
+
+def test_밝힌_이름이_많아도_가릴_규칙을_이름마다_새로_만들지_않는다(monkeypatch):
+    book = privacy.Book()
+    book.add("김민준", "이름")
+    texts = [f"담임 {name}, 확인" for name in ("계시온", "박서윤", "이도현", "최하린", "정예준")]
+    assert _looks(monkeypatch, privacy, "_branches", lambda: privacy._find_introduced(book, texts)) == 1
+    assert len(book.pairs) == 6
+
+
+def test_퍼센트로_적은_폴더_안의_링크도_이름으로_돌아온다():
+    book = _names("이나래", "김가온")
+    book.plain = {"다른 줄"}
+    fill = privacy._restorer(book, links=privacy.CODE_LINKS)
+    file = privacy.quote("[학생1]") + ".html"
+    assert fill(f'<a href="{file}">[학생1]</a> <a href="%5B학생2%5D.html">') == f'<a href="{privacy.quote("이나래")}.html">이나래</a> <a href="{privacy.quote("김가온")}.html">'
+    # 바깥 주소와 모르는 표시는 그대로 둔다
+    outside = f'<a href="https://a.example/{file}">%5B학생9%5D'
+    assert fill(outside) == outside
+
+
+def test_글자_모양_태그_뒤의_조사도_이름에_맞춘다():
+    book = _names("이나래", "김가온")
+    assert book.unmask("<b>[학생1]</b>은 <strong><em>[학생2]</em></strong>는 <span>[학생1]</span>이가 왔다") == "<b>이나래</b>는 <strong><em>김가온</em></strong>은 <span>이나래</span>가 왔다"
+    assert book.unmask("<tr><td>[학생1]</td><td>은</td></tr><p>[학생1]</p>은") == "<tr><td>이나래</td><td>은</td></tr><p>이나래</p>은"
+
+
+@pytest.mark.parametrize("name,head", [("안내.html", '<meta http-equiv="Content-Type" content="text/html; charset=ks_c_5601-1987">'), ("안내.html", "<meta charset='euc-kr'>"), ("안내.xml", '<?xml version="1.0" encoding="euc-kr"?>')])
+def test_옛_부호로_저장한_웹_문서는_머리의_부호도_바꿔_준다(tmp_path, name, head):
+    (tmp_path / name).write_bytes(f"{head}<p>이나래 학생 안내</p>".encode("cp949"))
+    (tmp_path / "ai").mkdir()
+    out = privacy.send(str(tmp_path / "b.json"), True, {"t": "이나래 학생"}, [{"path": str(tmp_path / name), "name": name, "folder": str(tmp_path / "ai")}])
+    privacy.receive(str(tmp_path / "b.json"), {}, [{"path": str(tmp_path / "ai" / out["files"][0]["name"]), "target": str(tmp_path / f"완성{name}")}])
+    made = (tmp_path / f"완성{name}").read_text(encoding="utf-8")
+    assert "이나래 학생 안내" in made and "utf-8" in made and "5601" not in made and "euc-kr" not in made
+
+
+def test_교사가_푼_말의_토막을_다시_묻지_않는다(monkeypatch):
+    def read(names, group):
+        names.chances[:] = 0
+        for at in names._spots("탄올"):
+            names.chances[at:at + 2] = 0.9
+
+    monkeypatch.setattr(privacy.ner.Names, "_read", read)
+    def asked(keep, text):
+        book = privacy.Book()
+        book.keep = keep
+        return [q["word"] for q in privacy._questions(book, privacy.find(book, [text], []))]
+    assert asked([], "준비물: 에탄올을 챙김") == ["탄올"]
+    assert asked(["에탄올"], "준비물: 에탄올을 챙김. 에탄올(95%)") == []
+    assert asked(["에탄올"], "준비물: 에탄올솜") == ["탄올"]  # 푼 말보다 긴 다른 말은 그대로 본다
+
+
+def test_교사가_알려_준_이름을_이름만_불러도_가린다(tmp_path):
+    out = lambda n, text, **more: privacy.send(str(tmp_path / f"{n}.json"), True, {"t": text}, [], **more)["texts"]["t"]
+    assert out(1, "한여름 과제 미제출. 여름는 다음 주에 낸다고 함", hide=["한여름"]) == "[학생1] 과제 미제출. [학생이름1]는 다음 주에 낸다고 함"
+    assert out(2, "빙그레 상담 메모\n그레가 요즘 지각이 잦음. 봉시내 선생님과 학부모 변아라 님께 알림", hide=["빙그레", "봉시내", "변아라"]).endswith("[교사1] 선생님과 학부모 [보호자1] 님께 알림")
+
+
+def test_가리지_않기로_한_말이라도_성을_띄어_적은_이름은_가린다(tmp_path):
+    out = privacy.send(str(tmp_path / "b.json"), True, {"t": "김 하늘 학생이 결석했다. 하늘 공원에 갔다."}, [], free=["하늘"])
+    assert out["texts"]["t"] == "[학생1] 학생이 결석했다. 하늘 공원에 갔다."
+
+
+@pytest.mark.parametrize("text, rare", [
+    ("전시 지킴이 표\n점심 앞 12:30~12:50, 방과 뒤 15:30~16:00\n카톡에서는 별명을 써서 표에는 반하고 진짜 이름으로\n별이 = 2-1 최동현\n감자 = 2-3 독고예솔\n라떼 = 1-2 최채윤\n몽실 = 2-2 음하람\n두부 = 1-1 풍여원\n초코 = 2-1 승솔비\n하마 = 1-3 범휘람\n구름 = 1-2 빙새론\n미술실 문에 붙일 거라 전화번호 같은 건 안 들어가게", ("풍여원", "빙새론")),
+    ("2027-03-02: 20105 김민준 - 우산\n2027-03-03: 20317 온새미로 - 장갑\n2027-03-04: 20311 박서연 - 물통", ("온새미로",)),
+])
+def test_학번이나_반_바로_뒤의_드문_이름은_곁의_같은_줄들을_보고_가린다(text, rare):
+    book, _ = masked(text)
+    assert all(name not in book.mask(text) for name in rare)
+
+
+@pytest.mark.parametrize("seats", ["1-1 1-2 1-3 2-1 2-2 2-3 3-1 3-2", "10102 10231 10315 20105 20317 20411 30112 30208"])
+@pytest.mark.parametrize("words", [
+    "교실 수학 체육관 청소 담임 결석 미제출 조퇴함", "고장남 분실 수리중 파손 충전중 반납 미반납 교체", "김민준 이서연 박도윤 최서현 정하준 배식 수리중 방송반", "안냄 안냄 방송반 문예반 배구부 양궁부 국어실 복도감독"])
+def test_학번이나_반_바로_뒤에_적은_보통_말은_이름이_아니다(seats, words):
+    people = {"김민준", "이서연", "박도윤", "최서현", "정하준"}
+    book, _ = masked("\n".join(map(" ".join, zip(seats.split(), words.split()))))
+    assert {p["real"] for p in book.pairs if p["kind"] in privacy.PERSON} == people & set(words.split())
+
+
+def test_지명을_줄마다_적은_열과_그_곁의_인구수는_가리지_않는다():
+    text = """시군,인구수,남,여,65세이상,면적
+가온누리도 달여울군,46020,23231,22789,14080,689.3
+가온누리도 들국화군,29710,14852,14858,10580,57.49
+가온누리도 물안개시,184150,92279,91871,37900,502.7
+가온누리도 솔바람시,70130,34909,35221,17390,611.5
+가온누리도 은모래시,191260,96282,94978,29500,366.4
+가온누리도 참나래군,49870,24875,24995,14560,733.8
+가온누리도 해오름시,309870,153753,156117,56400,418.2
+가온누리도 흰구름군,29140,14709,14431,10020,812.6"""
+    regions = [["시·군", "인구(명)"], ["해오름시", "312,450"], ["물안개시", "187,320"], ["은모래시", "184,900"], ["솔바람군", "68,240"], ["참나래군", "52,310"], ["흰구름군", "31,060"]]
+    said = "1. 달여울군, 흰구름군, 들국화군   2. 해오름시, 흰구름군   3. 은모래시"
+    for texts, table in ((["새 인구 통계", text], [line.split(",") for line in text.split("\n")]), (["작년 학습지", said], regions)):
+        book = privacy.Book()
+        privacy.find(book, texts, [table], ([0, 0], [0]))
+        assert book.pairs == []
+
+
+def test_이름_곁이라도_자릿수가_섞인_양의_열은_학번이_아니다():
+    names = ["김민준", "이서연", "박도윤", "최서현"]
+    grid = [["이름", "걸음 수"], *zip(names, ["46020", "104150", "9870", "49870"])]
+    book, _ = masked("\n".join(map(",".join, grid)), tables=[list(map(list, grid))])
+    assert [p["real"] for p in book.pairs] == names
+    for title, numbers in (("신청", ["20315", "20317", "30112", "1203"]), ("학번", ["260011", "260012", "26013", "260014"])):
+        grid = [["이름", title], *zip(names, numbers)]
+        book, _ = masked("\n".join(map(",".join, grid)), tables=[list(map(list, grid))])
+        assert {p["real"] for p in book.pairs} == {*names, *numbers}
+
+
+def test_군으로_부른_학생들의_열은_지명이_아니다():
+    grid = [["도우미", "자리"], ["민준군", "앞"], ["도윤군", "뒤"], ["하준군", "앞"], ["시우군", "뒤"]]
+    book, _ = masked("", tables=[grid])
+    assert all(book.mask(row[0]) != row[0] for row in grid[1:])
+
+
+def test_메일의_제목과_보이지_않는_글자가_낀_번호도_가린다(tmp_path):
+    from email.header import Header
+    subject = Header("탁은결 상담 일정", "utf-8").encode()
+    (tmp_path / "a.eml").write_bytes(f"Subject: {subject}\r\nContent-Transfer-Encoding: 8bit\r\n\r\n".encode() + "탁은결 학생 일정입니다.".encode("cp949"))
+    said = {"text": "탁은결 학생, 010-7731-4412, 010\u00ad7731\u00ad4412, 010-77\u200b31-4412, \\u1110\\u1161\\u11a8은결"}
+    out = privacy.send(str(tmp_path / "b.json"), True, said, [{"path": str(tmp_path / "a.eml"), "name": "a.eml", "folder": str(tmp_path / "desk")}])
+    mail = (tmp_path / "desk" / out["files"][0]["name"]).read_text(encoding="utf-8")
+    assert "=?utf-8" not in mail and "상담 일정" in mail and "은결" not in mail
+    assert "31" not in out["texts"]["text"]
+
+
+def test_office_round_trip_keeps_kinds_and_places(tmp_path):
+    """글로 적힌 학번은 글로, 수는 수로 돌아온다. FILTER가 채운 칸이 있어도 막히지 않고, 변경 추적으로 지운 이름과 넣은 이름이 섞이지 않는다."""
+    from openpyxl.worksheet.formula import ArrayFormula
+
+    book, out = str(tmp_path / "book.json"), tmp_path / "사본"
+    out.mkdir()
+
+    def trip(source):
+        copy = out / privacy.send(book, True, {}, [{"path": str(source), "name": source.name, "folder": str(out)}])["files"][0]["name"]
+        back = tmp_path / ("결과" + source.suffix)
+        privacy.receive(book, {}, [{"path": str(copy), "target": str(back)}])
+        return copy, back
+
+    made = Workbook()
+    first, second = made.active, made.create_sheet("나이스")
+    for sheet, code in (first, 20301), (second, "20301"):
+        sheet.append(["학번", "이름"])
+        sheet.append([code, "김민준"])
+    second.append([20302, "이서연"])
+    second["A3"].number_format = "@"
+    first["D2"] = ArrayFormula("D2:E2", "=FILTER(A2:B2,A2:A2>0)")
+    first["E2"] = 20301
+    made.save(tmp_path / "성적.xlsx")
+    copy, back = trip(tmp_path / "성적.xlsx")
+    assert "20301" not in str([[c.value for c in row] for sheet in load_workbook(copy) for row in sheet])
+    got = load_workbook(back)
+    with zipfile.ZipFile(back) as file:
+        assert "fullCalcOnLoad" in file.read("xl/workbook.xml").decode()
+    assert [got.worksheets[0]["A2"].value, got["나이스"]["A2"].value, got["나이스"]["A3"].value] == [20301, "20301", 20302]
+
+    document = HwpxDocument.new()
+    document.add_paragraph("발표자는 김민준이서연 학생이다")
+    document.save(tmp_path / "원본.hwpx")
+    marks = '<hp:deleteBegin Id="1" TcId="1"/>김민준<hp:deleteEnd Id="1" TcId="1"/><hp:insertBegin Id="2" TcId="2"/>이서연<hp:insertEnd Id="2" TcId="2"/>'
+    with zipfile.ZipFile(tmp_path / "원본.hwpx") as old, zipfile.ZipFile(tmp_path / "교정.hwpx", "w") as new:
+        for name in old.namelist():
+            data = old.read(name)
+            new.writestr(name, data.replace("김민준이서연".encode(), marks.encode()) if name.startswith("Contents/section") else data)
+    _, back = trip(tmp_path / "교정.hwpx")
+    with zipfile.ZipFile(back) as file:
+        assert marks in file.read("Contents/section0.xml").decode()
+
+
+def test_자릿수가_섞인_학번은_머리글이_학번이_아니어도_가린다():
+    names = ["김민준", "이서연", "박도윤", "최서현"]
+    for title, numbers in (("전입 전", ["2601234", "30115", "2601235", "260123"]), ("명단", ["110101", "110102", "30115", "110103"]), ("코드", ["610101", "610102", "4115", "510103"])):
+        grid = [["이름", title], *zip(names, numbers)]
+        book, _ = masked("\n".join(map(",".join, grid)), tables=[list(map(list, grid))])
+        assert {p["real"] for p in book.pairs} == {*names, *numbers}
+
+
+def test_지명으로_시작하는_이름도_학생이라고_부르면_가린다():
+    regions = [["지역", "인구"], ["고성군", "46020"], ["이천시", "191260"], ["안성시", "29710"], ["김제시", "30120"]]
+    book, [out] = masked("이천시은 학생이 발표했다. 안성시와 김제시의 인구를 견준다.", tables=[regions])
+    assert "이천" not in out and "시은" not in out and out.endswith("안성시와 김제시의 인구를 견준다.")
+
+
+def test_당번표_아래_따로_적은_표의_보통_말은_이름이_아니다():
+    people = ["김민준", "이서연", "박도윤", "최서현", "정하준"]
+    seats = ["1-1", "1-2", "1-3", "2-1", "2-2"]
+    for words in (["한마음", "소리샘", "두드림"], ["기하", "미적분", "통합사회"]):
+        book, _ = masked("우유 당번\n" + "\n".join(map(" ".join, zip(seats, people))) + "\n\n학급별\n" + "\n".join(map(" ".join, zip(seats, words))))
+        assert [p["real"] for p in book.pairs if p["kind"] in privacy.PERSON] == people
+
+
+def test_합친_칸이_있는_html_표도_열을_보고_가리고_그대로_되돌린다(tmp_path):
+    text = """<table>
+<tr><th rowspan="2">반</th><th colspan="2">학생</th><th colspan="3">개인 정보</th></tr>
+<tr><td>성명</td><td>연락처</td><td>생년월일</td><td>주민등록번호</td><td>집주소</td></tr>
+<tr><td rowspan="2">3</td><td>강민서</td><td>010-<br>2345-6101</td><td>2010. 3. 5.</td><td>100305-<br>3123451</td><td>경기도 수원<br>시 팔달구 정<br>조로 12</td></tr>
+<tr><td>표지율</td><td>010-2345-6102</td><td>2010. 7. 21.</td><td>100721-<br>3123452</td><td>수원시 영통<br>구 영통로<br>200</td></tr>
+</table>"""
+    grid = privacy._written_tables(text)[0]
+    assert [row[1] for row in grid] == ["학생", "성명", "강민서", "표지율"] and grid[3][0] == "" and {len(row) for row in grid} == {6}
+    source = tmp_path / "연락망.html"
+    source.write_text(text, encoding="utf-8")
+    (tmp_path / "ai").mkdir()
+    sent = privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "ai")}])["files"][0]
+    made = (tmp_path / "ai" / sent["name"]).read_text(encoding="utf-8")
+    assert not [real for row in grid[2:] for real in row[1:] if real in made]
+    privacy.receive(str(tmp_path / "b.json"), {}, [{"path": str(tmp_path / "ai" / sent["name"]), "target": str(tmp_path / "back.html")}])
+    assert (tmp_path / "back.html").read_text(encoding="utf-8") == text
+
+
+def test_표에서_줄이_갈린_주소와_번호는_적힌_그대로_가린다():
+    grid = [["번호", "성명", "주민등록번호", "집주소"], ["1", "강민서", "100305-<br>3123451", "경기도 수원<br>시 팔달구 정<br>조로 12"], ["2", "독고시<br>온", "100721-<br>3123452", "화성<br>시 병점중앙<br>로 33"]]
+    text = "\n".join("| " + " | ".join(row) + " |" for row in grid)
+    book, _ = masked(*text.split("\n"), tables=[grid])
+    made = book.mask(text)
+    assert not [v for row in grid[1:] for v in row[1:] if v in made] and book._back(made, True, True) == text
+    assert book.unmask("[학생1]의 집은 [주소1], 번호는 [주민번호1]") == "강민서의 집은 경기도 수원시 팔달구 정조로 12, 번호는 100305-3123451"  # 새 글에는 '<br>'을 적지 않는다
+
+
+@pytest.mark.parametrize("title, values, kept", [
+    ("주민등록번호", ["100305-3******", "100721-*******"], ["******-*******"]),
+    ("생년월일", ["100305-3******", "10.3.5.", "10/3/5", "10-3-5", "10년 3월 5일"], ["없음", "2010.**.**", "모름"]),
+    ("생일", ["2010. 3. 5."], ["3월 5일", "12/25", "음 3월 5일", "-", "해당 없음", "3월"]),
+    ("학생일정", [], ["3월 5일", "3.5."]),
+    ("출생률", [], ["3.5", "0.72"]),
+    ("집주소", ["정조로 12 ***", "정조로 12"], ["없음", "해당 없음", "해당없음", "-", "경기도 수원시 ***"]),
+    ("연락처", ["010-2345-6101"], ["010-****-1234", "없음", "-"]),
+    ("보호자 성명", ["문명희 ______ (인)", "부: 신수정"], ["강○서", "강**", "없음", "어머니", "_____ (인)"]),
+    ("보호자", ["부: 문명희", "모:신수정", "부 손종수", "母 황영희", "아버지 장영희", "조모-전태식", "부: 하지원, 모: 송상훈"], ["부재중", "강○서 (모)", "모친 사망", "한부모", "부"]),
+])
+def test_머리글이_뚜렷한_열은_칸에_덧붙은_것을_떼고_본다(title, values, kept):
+    grid = [["번호", title], *([n, v] for n, v in enumerate([*values, *kept], 1))]
+    book, _ = masked(*[*values, *kept], tables=[grid])
+    words = [w for v in values for w in (re.findall("(?!아버지)[가-힣]{3}", v) if title.startswith("보호자") else [v])]
+    assert not [w for w in words if w in book.mask(w)]
+    assert [book.mask(v) for v in kept] == kept and all(book.unmask(book.mask(v)) == v for v in values)
+
+
+def test_달과_날만_적은_생일은_가리지_않아_생일표를_만들_수_있다():
+    grid = [["이름", "생일"], ["김민준", "3월 5일"], ["이서연", "3.5."], ["박도윤", "11/2"], ["최서현", "2014-07-09"]]
+    book, _ = masked(*[v for row in grid for v in row], tables=[grid])
+    assert [book.mask(row[1]) for row in grid[1:]] == ["3월 5일", "3.5.", "11/2", "[생년월일1]"]
+
+
+def test_숫자로_넣은_전화는_새_글에_0과_줄표를_붙여_되돌린다():
+    book, _ = masked(tables=[[["이름", "전화"], ["김민준", 1023456101]]])
+    assert book.unmask("[학생1]의 전화는 [전화1]입니다.") == "김민준의 전화는 010-2345-6101입니다."
+    assert book._back("[전화1]", True, True) == "1023456101"
+
+
+def test_책상은_책이_아니고_두_글자_한자_이름은_띄어_쓴_님_앞에서도_가린다():
+    assert privacy._things([[["관리번호", "책상 상태"], ["20301", "좋음"]]]) == set()
+    assert privacy._things([[["관리번호", "책 이름"], ["20301", "데미안"]]]) == {"20301"}
+    book, _ = masked("보호자 金九 님과 통화.")
+    assert book.mask("보호자 金九 님과 통화.") == "보호자 [보호자1] 님과 통화."
+
+
+def test_웹_표의_빈칸과_문자_표기는_값이_아니고_그대로_되돌아온다(tmp_path):
+    text = """<table>
+<tr><th>성명</th><th>생년월일</th><th>집주소</th></tr>
+<tr><td>강민서</td><td>10.3.5.&nbsp;</td><td>수원시 A&amp;B빌라 201호</td></tr>
+<tr><td>표지율</td><td>&nbsp;</td><td><br></td></tr>
+<tr><td>서가온</td><td><br></td><td>&nbsp;</td></tr>
+</table>"""
+    source = tmp_path / "명단.html"
+    source.write_text(text, encoding="utf-8")
+    (tmp_path / "ai").mkdir()
+    sent = privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "ai")}])["files"][0]
+    made = (tmp_path / "ai" / sent["name"]).read_text(encoding="utf-8")
+    assert "<td>[생년월일1]&nbsp;</td><td>[주소1]</td>" in made and made.count("<td>&nbsp;</td>") == made.count("<td><br></td>") == 2
+    privacy.receive(str(tmp_path / "b.json"), {}, [{"path": str(tmp_path / "ai" / sent["name"]), "target": str(tmp_path / "back.html")}])
+    assert (tmp_path / "back.html").read_text(encoding="utf-8") == text
+
+
+def test_표의_줄이_아닌_웹_태그가_있어도_읽는다():
+    assert masked('\t<track src="a.vtt" kind="captions">')[1] == ['\t<track src="a.vtt" kind="captions">']
+
+
+def test_해를_적은_열의_수는_이름_곁에_있어도_학번이_아니다(tmp_path):
+    table = "| 임금 | 왕이 된 해 | 임금 | 연도(서기) |\n| --- | --- | --- | --- |\n| 이도윤 | 1455 | 김민준 | 1674 |\n| 박서준 | 1126 | 최유나 | 1105 |"
+    path = tmp_path / "임금 표.md"
+    path.write_text(table, encoding="utf-8")
+    book = privacy.Book()
+    privacy.find(book, *privacy.extract(path))
+    assert {"김민준", "이도윤"} <= {*book._real} and not [p for p in book.pairs if p["kind"] == "학번"]
+    seen = privacy.Book()  # 도구가 읽어 준 글에는 표가 따로 없다
+    privacy.find(seen, [table], [])
+    assert not [p for p in seen.pairs if p["kind"] == "학번"]
+    for head, numbers in ("", ("1105", "1126")), ("기타", ("2301", "1105")), ("이해", ("1105", "1126")), ("연도", ("2301", "1105")):  # 머리글이 해가 아니거나 해로 읽히지 않는 수가 있으면 학번이다
+        book = privacy.Book()
+        privacy.find(book, [f"| 이름 | {head} |\n| 김민준 | {numbers[0]} |\n| 이도윤 | {numbers[1]} |"], [])
+        assert {p["real"] for p in book.pairs if p["kind"] == "학번"} == {*numbers}
+
+
+def test_한_낱말을_줄마다_다르게_잘라_보아도_온_낱말_하나로_가린다():
+    text = "\n".join(["| 차례 | 과목 | 펴낸 곳 | 비고 |", "| --- | --- | --- | --- |", "| 1 | 국어 | 물푸레 | 2022 개정 |", "| 2 | 도덕 | 해맑은글 | 2022 개정 |",
+                      "| 8 | 영어 | 해맑은글 | 2022 개정 |", "| 11 | 체육 | 해맑은글 | 2022 개정 |"])
+    book = privacy.Book()
+    privacy.find(book, [text], privacy._written_tables(text))
+    assert "해맑은" not in book._real and "해맑은" not in book.mask(text)
+
+
+def test_수로_적힌_학번과_견주는_수식은_수로_되돌린다(tmp_path):
+    book = Workbook()
+    for row in (["학번", "이름", "낼 돈"], [20301, "김민준", 22500], [20303, "이서연", 22500]):
+        book.active.append(row)
+    book.save(tmp_path / "명단.xlsx")
+    (tmp_path / "ai").mkdir()
+    names = str(tmp_path / "b.json")
+    placed = tmp_path / "ai" / privacy.send(names, True, {}, [{"path": str(tmp_path / "명단.xlsx"), "name": "명단.xlsx", "folder": str(tmp_path / "ai")}])["files"][0]["name"]
+    book = load_workbook(placed)
+    fake = book.active["A3"].value
+    assert fake.startswith("[학번")
+    book.active["D3"] = f'=IF(A3="{fake}",0,C3)'
+    book.save(placed)
+    privacy.receive(names, {}, [{"path": str(placed), "target": str(tmp_path / "out.xlsx")}])
+    sheet = load_workbook(tmp_path / "out.xlsx").active
+    assert (sheet["A3"].value, sheet["D3"].value) == (20303, "=IF(A3=20303,0,C3)")
+
+
+def test_이름_뒤_괄호의_태어나고_죽은_해는_학번이_아니다():
+    text = "김정호(1804~1866)는 지도를 만들었다. 김민준(2301) 결석."
+    book, [out] = masked(text)
+    assert "(1804~1866)" in out and "2301" not in out
+
+
+def test_이름_열의_선생님과_옆_머리글의_단위는_이름이_아니다():
+    grid = [["번호", "이름", "키(cm)", "우유"], ["1", "박은호", "121.3", "매일"], ["2", "갈아람", "118.2", "매일"], ["3", "정다운", "126.0", ""], ["", "선생님", "", "매일"]]
+    book, _ = masked("\n".join(map(",".join, grid)), tables=[grid])
+    assert {p["real"] for p in book.pairs} == {"박은호", "갈아람", "정다운"}
+
+
+def test_수로_적힌_학번이_든_교사의_다른_수식은_그대로_돌아온다(tmp_path):
+    book = Workbook()
+    formulas = ['=IF(LEFT(A2,5)="20301",1,0)', '="학번 ""20303"" 끝"', '=B4&"-"&"20305"', '=IF(D2&A5="20307",1,0)']
+    for row in (["학번", "이름", "표"], [20301, "김민준", formulas[0]], [20303, "이서연", formulas[1]], [20305, "박도윤", formulas[2]], [20307, "최유나", formulas[3]]):
+        book.active.append(row)
+    book.save(tmp_path / "명단.xlsx")
+    (tmp_path / "ai").mkdir()
+    names = str(tmp_path / "b.json")
+    placed = tmp_path / "ai" / privacy.send(names, True, {}, [{"path": str(tmp_path / "명단.xlsx"), "name": "명단.xlsx", "folder": str(tmp_path / "ai")}])["files"][0]["name"]
+    book = load_workbook(placed)
+    fake = book.active["A3"].value
+    book.active["D3"], book.active["E3"] = f'=IFERROR(VLOOKUP("{fake}",A:B,2,0),"")', f'=SUMPRODUCT((A$2:A$5="{fake}")*1)+IF(AND(표!A3<>"{fake}"),1,0)'
+    book.save(placed)
+    privacy.receive(names, {}, [{"path": str(placed), "target": str(tmp_path / "out.xlsx")}])
+    sheet = load_workbook(tmp_path / "out.xlsx").active
+    assert [sheet.cell(n, 3).value for n in range(2, 6)] == formulas
+    assert (sheet["D3"].value, sheet["E3"].value) == ('=IFERROR(VLOOKUP(20303,A:B,2,0),"")', '=SUMPRODUCT((A$2:A$5=20303)*1)+IF(AND(표!A3<>20303),1,0)')
+
+
+def test_해로_적힌_수도_다른_줄에서_이름_곁에_있으면_학번이다():
+    text = "| 사건 | 연도 |\n| --- | --- |\n| 이자겸의 난 | 1126 |\n| 삼국사기 | 1145 |\n\n발표: 김민준 1126, 이서연 1145"
+    _, [out] = masked(text, tables=privacy._written_tables(text))
+    assert "1126" not in out and "1145" not in out
+    _, [out] = masked("담임 최민재(2301~2328), 담임 박도윤(1301~1328)")
+    assert not re.search(r"2301|1301", out)
+
+
+@pytest.mark.parametrize("title, values", [
+    ("생년월일(예: 130305)", ["130821", "131103"]), ("생년월일(주민등록번호 앞자리)", ["130821", "131103"]), ("학생 생년월일 6자리를 입력하세요", ["130821", "131103"]),
+    ("생년월일(보험 가입에 필요합니다)", ["2013-08-21", "2013-11-03"]), ("학번(학년, 반, 번호 순으로 4자리)", ["2301", "2302"]),
+    ("주소(도로명 주소로 적어 주세요)", ["분당로 263번길 11", "느티마을 304동 1102호"]), ("현재 살고 있는 집 주소를 적어 주세요", ["분당로 263번길 11", "느티마을 304동 1102호"])])
+def test_적는_법까지_붙인_긴_머리글도_그_열을_가린다(title, values):
+    grid = [["번호", "성명", title, "비고"], *([str(n), name, value, "참가"] for n, (name, value) in enumerate(zip(["감태윤", "기나린"], values), 1))]
+    book, _ = masked("", tables=[grid])
+    assert set(values) <= {p["real"] for p in book.pairs}
+
+
+def test_긴_머리글_아래의_안내와_행사_날짜는_가리지_않는다():
+    grid = [["집 주소를 빠짐없이 정확하게 적어 주세요"], ["회신서는 3월 5일까지 냅니다"], ["생일 축하 행사(3월 넷째 주 수요일 2교시)"], ["2027. 3. 24."]]
+    book, _ = masked("", tables=[grid])
+    assert book.pairs == []
+
+
+@pytest.mark.parametrize("title, first, values", [
+    ("환불 계좌 신청 현황", "연번", ["1", "2"]), ("학부모 연락망", "신청일", ["2027. 11. 3.", "2027. 11. 4."]), ("생년월일 정정 대장", "접수일", ["2027. 11. 3.", "2027. 11. 4."])])
+def test_표의_제목은_첫_열의_머리글이_아니다(title, first, values):
+    rows = [[first, "이름", "환불 계좌"], [values[0], "남가은", "국민 482302-04-118845"], [values[1], "류시안", "농협 302-0481-7726-51"]]
+    for grid in ([[title, "", ""], *rows], [[title], [], *rows]):
+        real = {p["real"] for p in masked("", tables=[grid])[0].pairs}
+        assert not real & {*values} and {"국민 482302-04-118845", "농협 302-0481-7726-51"} <= real
+    # 머리글 줄이 없는 명단은 제목이 그 열의 머리글이다
+    grid = [["주소", "", ""], ["도로명", "상세", "비고"], ["분당로 11", "502동 803호", "가"]]
+    assert "분당로 11" in {p["real"] for p in masked("", tables=[grid])[0].pairs}
+    grid = [["학생 생일"], ["130821", "남가은", "1반"], ["131103", "류시안", "2반"]]
+    assert {"130821", "131103"} <= {p["real"] for p in masked("", tables=[grid])[0].pairs}
+
+
+def test_csv의_두_칸에_나눠_적은_주소는_두_칸으로_가려지고_그대로_돌아온다(tmp_path):
+    text = "번호,이름,도로명주소,상세,전화\n1,공유나,경기도 화성시 동탄대로시범길 133,1204동 1502호,010-4406-2817\n2,권리아,\"경기도 화성시 동탄지성로 42,805호\",,010-3390-1184\n"
+    source, names = tmp_path / "주소.csv", str(tmp_path / "b.json")
+    source.write_text(text, encoding="utf-8")
+    (tmp_path / "ai").mkdir()
+    placed = tmp_path / "ai" / privacy.send(names, True, {}, [{"path": str(source), "name": "주소.csv", "folder": str(tmp_path / "ai")}])["files"][0]["name"]
+    made = placed.read_text(encoding="utf-8")
+    assert [line.count(",") for line in made.splitlines()] == [4, 4, 4] and not re.search(r"\d호|\d동|동탄", made)
+    privacy.receive(names, {}, [{"path": str(placed), "target": str(tmp_path / "out.csv")}])
+    assert (tmp_path / "out.csv").read_text(encoding="utf-8") == text
+    _, [out] = masked("집은 경기도 화성시 정조로 12,805호입니다")
+    assert "805호" not in out
+
+
+@pytest.mark.parametrize("title", ["여권 이름", "여권상 이름", "여권상의 이름", "여권 영문명", "여권 성명"])
+def test_여권_이름_열의_영문_이름을_가린다(title):
+    book, _ = masked("", tables=[[["번호", "성명", title], ["1", "응우옌하", "NGUYEN THI HA"], ["2", "왕쯔한", "WANG ZIHAN"]]])
+    assert {"NGUYEN THI HA", "WANG ZIHAN"} <= {p["real"] for p in book.pairs}
+
+
+def test_번호를_이어_적은_열의_알레르기_번호는_생년월일이_아니다():
+    names = ["모아인", "빙하율", "예지안", "은가람"]
+    kinds = lambda title, values: {p["real"] for p in masked("", tables=[[["이름", title], *map(list, zip(names, values))]])[0].pairs if p["kind"] == "생년월일"}
+    assert kinds("알레르기", ["10.12.13", "1.2.5.6", "없음", "5"]) == kinds("못 먹는 것", ["10.12.13", "2, 9", "", "1.5.6"]) == kinds("알레르기 번호", ["1.2.5", "4.14", "10.12.13", "09.10.16"]) == set()
+    assert kinds("비고", ["10.12.13", "09.10.16", "", "전학"]) == {"10.12.13", "09.10.16"}
+    assert kinds("비고", ["10.12.13", "09.10.26", "3"]) == {"10.12.13", "09.10.26"}
+
+
+@pytest.mark.parametrize("text", ["집은 경기도 화성시 정조로 12,805호\r다음 줄", "집은 경기도 화성시 정조로 12,805호" + " 가나" * 50000])
+def test_줄바꿈이_다르거나_아주_긴_줄의_주소도_멈추지_않고_가린다(text):
+    assert "805호" not in masked(text)[1][0]
+
+
+@pytest.mark.parametrize("name, text", [
+    ("주소.csv", '이름,도로명주소,상세,비고\n공유나,경기도 화성시 정조로 133,1204동 1502호,"형과\n같은 학교"\n권리아,"경기도 화성시 정조로 42,805호",,\n'),
+    ("주소.tsv", '이름\t도로명주소\t상세\t비고\n공유나\t경기도 화성시 정조로 133\t1204동 1502호\t없음\n권리아\t"경기도 화성시 정조로 42,805호"\t\t\n')])
+def test_줄이_갈린_칸이_있는_csv와_탭으로_적은_표의_두_칸_주소도_그대로_돌아온다(tmp_path, name, text):
+    source, names = tmp_path / name, str(tmp_path / "b.json")
+    source.write_text(text, encoding="utf-8")
+    (tmp_path / "ai").mkdir()
+    placed = tmp_path / "ai" / privacy.send(names, True, {}, [{"path": str(source), "name": name, "folder": str(tmp_path / "ai")}])["files"][0]["name"]
+    assert not re.search(r"\d호|\d동|정조로", placed.read_text(encoding="utf-8"))
+    privacy.receive(names, {}, [{"path": str(placed), "target": str(tmp_path / f"out{source.suffix}")}])
+    assert (tmp_path / f"out{source.suffix}").read_text(encoding="utf-8") == text
+
+
+def test_비고_열에_수가_섞여도_생일을_가린다():
+    names = ["모아인", "빙하율", "예지안", "은가람"]
+    for values in (["10.12.13", "09.03.04", "3", "전학"], ["10.12.13", "12.05.11", "2, 9", ""], ["10.12.13", "3", "", ""]):
+        real = {p["real"] for p in masked("", tables=[[["이름", "비고"], *map(list, zip(names, values))]])[0].pairs}
+        assert {v for v in values if v.count(".") == 2} <= real
+
+
+@pytest.mark.parametrize("title, values", [
+    ("보호자 연락처", ["02-712-3456 집 전화", "7123456 집 전화", "집전화(7124406)", "7129981"]),
+    ("주소", ["위와 같은 주소(형과 함께 삽니다)", "느티마을 301동 실거주지(전입 예정이라 아직 안 옮김)", "느티마을 304동 1102호", "느티마을 305동 7호"])])
+def test_값_뒤에_머리글_같은_말을_붙여_적어도_그_칸과_아래_칸을_가린다(title, values):
+    grid = [["번호", "성명", title], *([str(n), name, value] for n, (name, value) in enumerate(zip(["감태윤", "기나린", "모아인", "빙하율"], values), 1))]
+    assert set(values) <= {p["real"] for p in masked("", tables=[grid])[0].pairs}
+
+
+@pytest.mark.parametrize("title, heads, values", [
+    ("보호자 연락처", ["아버지", "어머니", "조부모"], ["0317124406", "7124407"]), ("환불 계좌", ["국민", "농협", "비고"], ["48230204118845", "48230204118846"]),
+    ("주민등록번호", ["앞자리", "뒷자리", "비고"], ["130821", "131103"]), ("생년월일", ["자녀", "아버지", "어머니"], ["130821", "2013. 11. 3."]), ("학번", ["작년", "올해", "비고"], ["2301", "2302"])])
+def test_두_층_머리글의_위_칸은_그_아래에_그_값이_있으면_제목이_아니다(title, heads, values):
+    grid = [[title, "", ""], heads, *([value, "", ""] for value in values)]
+    assert set(values) <= {p["real"] for p in masked("", tables=[grid])[0].pairs}
+
+
+def test_아래가_빈_양식의_옆_머리글은_이름이_아니다():
+    grid = [["번호", "이름", "총 점수", "비고"]]
+    book, _ = masked("번호 | 이름 | 총 점수 | 비고", tables=[grid])
+    assert not book.pairs
+
+
+@pytest.mark.parametrize("name", ["점별", "배움", "자말"])
+def test_신청서의_마지막_줄에_적힌_두_글자_이름도_가린다(name):
+    grid = [["제목", "체험학습 신청서", "", ""], ["학년 반", "3-2", "이름", name]]
+    book, _ = masked("\n".join(" | ".join(row) for row in grid), tables=[grid])
+    assert name in book._real
+
+
+@pytest.mark.parametrize("title", ["주민번호", "전자우편", "이메일"])
+def test_제목_줄이_있는_명단의_머리글은_사람이_아니다(tmp_path, title):
+    values = {"주민번호": ["110313-3123451", "110721-4123452", "111102-3123453"]}.get(title, ["minjun@example.kr", "seoyeon@example.kr", "doyun@example.kr"])
+    book = Workbook()
+    for row in (["학생 명단"], ["이름", title], *zip(["김민준", "이서연", "박도윤"], values)):
+        book.active.append(row)
+    book.save(tmp_path / "명단.xlsx")
+    (tmp_path / "ai").mkdir()
+    file, = privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(tmp_path / "명단.xlsx"), "name": "명단.xlsx", "folder": str(tmp_path / "ai")}])["files"]
+    cells = [[c.value for c in row] for row in load_workbook(tmp_path / "ai" / file["name"]).active]
+    assert cells[1][:2] == ["이름", title] and not {v for row in cells for v in row} & {*values, "김민준", "이서연", "박도윤"}

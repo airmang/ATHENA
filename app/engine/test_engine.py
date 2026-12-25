@@ -3,12 +3,15 @@ import hashlib
 import io
 import json
 import re
+import shutil
 import zipfile
 from html import unescape
 from pathlib import Path
 
 import pytest
 from hwpx import HwpxDocument
+from lxml import etree
+from openpyxl.drawing.image import Image as Drawing
 from PIL import Image
 
 import cells
@@ -88,6 +91,60 @@ def test_wrong_request_writes_nothing(plan, tmp_path, change):
     with pytest.raises(edit.EditError):
         edit.apply(plan, tmp_path / "2.hwpx", [good | change])
     assert [p.name for p in tmp_path.iterdir()] == [plan.name]
+
+
+@pytest.fixture
+def letter(tmp_path):
+    """가정통신문처럼 여러 줄이 한 문단에 든 문서. 둘째 줄의 "09:00"만 굵다."""
+    doc = HwpxDocument.new()
+    node = doc.add_paragraph("1. 개학: 3. 2.(화)\n2. 보충수업: ").element
+    doc.paragraphs[-1].add_run("09:00", bold=True)
+    doc.paragraphs[-1].add_run("부터\n3. 문의: 교무실")
+    assert spots.own_text(node).count("\n") == 2
+    path = tmp_path / "통신문.hwpx"
+    doc.save(str(path))
+    return path
+
+
+LINES = "1. 개학: 3. 2.(화)\n2. 보충수업: 09:00부터\n3. 문의: 교무실"
+
+
+@pytest.mark.parametrize("after", [
+    LINES.replace("(화)", "(화)\n  - 준비물: 실내화"),  # 줄 넣기
+    LINES.replace("(화)", "(화)\n\n  - 준비물: 실내화\n  - 배정표"),  # 빈 줄까지 여러 줄
+    LINES + "\n감사합니다.",
+    "안내\n" + LINES,
+    LINES.replace("\n3. 문의: 교무실", ""),  # 줄 빼기
+    LINES.replace("1. 개학: 3. 2.(화)\n", ""),
+    LINES.replace("(화)\n2.", "(화) / 2."),  # 두 줄을 잇기
+    LINES.replace("(화)", "(수)\n  - 준비물").replace("부터\n3. 문의: 교무실", "부터 12:00까지"),
+])
+def test_여러_줄이_든_문단에서_줄을_넣고_뺀다(letter, tmp_path, after):
+    spot = find(letter, LINES)
+    edit.apply(letter, tmp_path / "2.hwpx", [{"spot": spot, "before": LINES, "after": after}])
+    assert spots.read((tmp_path / "2.hwpx").read_bytes()) == spots.read(letter.read_bytes()) | {spot: after}
+    bold = [s for s, t in styles(letter, spot) if t == "09:00"]
+    assert [s for s, t in styles(tmp_path / "2.hwpx", spot) if t == "09:00"] == bold and bold
+    assert [s for s, _ in styles(tmp_path / "2.hwpx", spot)] == [s for s, _ in styles(letter, spot)]
+    # 되돌리면 처음 글이다
+    edit.apply(tmp_path / "2.hwpx", tmp_path / "3.hwpx", [{"spot": spot, "before": after, "after": LINES}])
+    assert spots.read((tmp_path / "3.hwpx").read_bytes()) == spots.read(letter.read_bytes())
+
+
+@pytest.mark.parametrize("after", ["1. 개학: 3. 2.(화)", ""])
+def test_한_줄로_줄인_자리도_바뀐_곳_되돌리기로_돌아온다(letter, tmp_path, after):
+    spot = find(letter, LINES)
+    edit.apply(letter, tmp_path / "2.hwpx", [{"spot": spot, "before": LINES, "after": after}])
+    back = {"spot": spot, "before": after, "after": LINES}
+    with pytest.raises(edit.EditError, match="줄을 나눌 수 없습니다"):  # 새로 나누는 것은 그대로 막는다
+        edit.apply(tmp_path / "2.hwpx", tmp_path / "3.hwpx", [back])
+    edit.apply(tmp_path / "2.hwpx", tmp_path / "3.hwpx", [back | {"undo": True}])
+    assert spots.read((tmp_path / "3.hwpx").read_bytes()) == spots.read(letter.read_bytes())
+
+
+def test_자리의_글을_일부만_적으면_전체를_적으라고_알린다(letter, tmp_path):
+    with pytest.raises(edit.EditError, match="전체"):
+        edit.apply(letter, tmp_path / "2.hwpx", [{"spot": find(letter, LINES), "before": "3. 문의: 교무실", "after": "3. 문의: 행정실"}])
 
 
 def test_바로_고치기는_선택한_곳만_새_파일에_쓴다(plan, tmp_path):
@@ -214,9 +271,12 @@ def test_바로_추가한_표_줄은_모양과_가로_병합만_이어받는다(
     table.set_cell_text(0, 0, "첫째")
     table.set_cell_text(0, 2, "내용")
     table.set_cell_text(1, 0, "끝")
+    zones = etree.SubElement(table.element, table.element.tag.replace("tbl", "cellzoneList"))
+    etree.SubElement(zones, table.element.tag.replace("tbl", "cellzone"), startRowAddr="1", startColAddr="0", endRowAddr="1", endColAddr="2", borderFillIDRef="1")
     document.save(str(source))
     edit.quick(source, target, find(source, "내용"), "add_row")
     root = HwpxDocument.open(str(target)).sections[0].element
+    assert [(z.get("startRowAddr"), z.get("endRowAddr")) for z in root.iter() if spots._local(z) == "cellzone"] == [("2", "2")]
     rows = [node for node in root.iter() if spots._local(node) == "tr"]
     assert len(rows) == 3 and rows[0].getparent().get("rowCnt") == "3"
     assert not any(spots._local(node) == "linesegarray" for node in rows[1].iter())
@@ -289,7 +349,7 @@ def test_바로_고치기는_엑셀의_수식과_배열_결과를_보호한다(t
     sheet["B1"], sheet["B2"] = ArrayFormula("B1:B2", "=A1:A2*2"), 4
     book.save(source)
     for ref, text in (("A1", "=1"), ("B1", "바꿈"), ("B2", "3")):
-        with pytest.raises(edit.EditError, match="수식 칸은 직접 고칠 수 없습니다"):
+        with pytest.raises(edit.EditError, match="수식은 직접 적거나 고칠 수 없습니다"):
             edit.quick(source, target, "0!" + ref, "replace", text)
     with pytest.raises(edit.EditError, match="수식"):
         edit.quick(source, target, "0!A1", "add_row")
@@ -372,6 +432,12 @@ def test_엑셀_이름_정의나_다른_시트의_수식이_있으면_줄을_밀
     assert not target.exists()
 
 
+def test_미리보기에서_이어지는_칸은_개발자_안내가_아니라_쉬운_말로_알린다(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(spots.engine, "render_layout_preview", lambda *_, **__: SimpleNamespace(html="<head></head><span>⟦이어지는 칸의 줄 위치 미확인⟧</span>"))
+    assert "<span>(앞쪽에서 이어지는 칸)</span>" in spots.render(b"")
+
+
 def test_every_line_and_cell_points_to_its_paragraph(plan):
     from lxml import html
     made, read = spots.render(plan.read_bytes()), spots.read(plan.read_bytes())
@@ -390,6 +456,23 @@ def results(tmp_path, monkeypatch):
     (tmp_path / "결과").mkdir()
     return tmp_path / "결과"
 
+
+
+def test_문단을_통째로_그린_곳에도_자리가_적힌다():
+    """차례 표시(titleMark)가 든 제목은 엔진이 줄 자리를 주지 않아 문단째 그린다. 거기도 눌러 고칠 수 있어야 한다."""
+    document = HwpxDocument.new()
+    document.add_paragraph("행사 보고서")
+    node = [n for n in spots.paragraphs(document.sections[0].element) if spots.own_text(n) == "행사 보고서"][0]
+    text = next(n for n in node.iter() if spots._local(n) == "t")
+    mark = text.makeelement(text.tag[:-1] + "titleMark", {"ignore": "1"})
+    mark.tail, text.text = text.text, None
+    text.insert(0, mark)
+    document.sections[0].mark_dirty()
+    out = io.BytesIO()
+    document.save(out)
+    read = spots.read(out.getvalue())
+    spot = next(k for k, v in read.items() if v == "행사 보고서")
+    assert re.search(rf'<p data-spot="{re.escape(spot)}" [^>]*>(?:<[^>]+>)*행사', spots.render(out.getvalue()))
 
 def test_엑셀_수식과_계산값과_자료형을_따로_읽는다():
     import sheets
@@ -605,6 +688,171 @@ def test_작업_폴더는_하위_폴더의_파일까지_읽고_일_폴더_밖은
             office.file_read("작업", name)
     with pytest.raises(ValueError):
         office.text_write("기안/새.md", "쓰기는 넓히지 않는다")
+
+
+
+def test_긴_엑셀을_이어_읽을_때_파일을_다시_풀지_않는다(monkeypatch, tmp_path):
+    """5,000줄 엑셀을 끝까지 읽는 데 17초가 걸리던 것. 쪽마다 처음부터 풀었다."""
+    import openpyxl
+    import office
+    monkeypatch.setenv("SCHOOL_WORK_DIR", str(tmp_path))
+    (tmp_path / "자료").mkdir()
+    book, file = openpyxl.Workbook(), tmp_path / "자료" / "긴.xlsx"
+    for n in range(2000):
+        book.active.append([n, "가나다라마바사아자차"])
+    book.save(file)
+    first = office.file_read("자료", "긴.xlsx")
+    load, opened = openpyxl.load_workbook, []
+    monkeypatch.setattr(openpyxl, "load_workbook", lambda *a, **k: opened.append(1) or load(*a, **k))
+    assert "2000 | 1999 | 가나다" in office.file_read("자료", "긴.xlsx", first["next"])["text"]
+    assert not opened
+    book.active["B2000"] = "고친 값"  # 그사이 파일이 바뀌면 새로 읽는다
+    book.save(file)
+    assert "2000 | 1999 | 고친 값" in office.file_read("자료", "긴.xlsx", first["next"])["text"]
+
+def test_글자를_키우면_고정_줄_간격도_따라_커져_줄이_겹치지_않는다(tmp_path, monkeypatch):
+    import edit
+    import office
+    from hwpx.objects import LineSpacing
+    for name in ("결과", "작업"):
+        (tmp_path / name).mkdir()
+    monkeypatch.setenv("SCHOOL_WORK_DIR", str(tmp_path))
+    document = HwpxDocument.new()
+    for text, spacing in (("안내 글", LineSpacing("FIXED", 1500)), ("넓은 글", LineSpacing("FIXED", 4000)), ("비율 글", 180)):
+        paragraph = document.add_paragraph(text)
+        paragraph.format_range(0, len(text), size=10)
+        paragraph.line_spacing = spacing
+    document.save(str(tmp_path / "결과" / "a.hwpx"))
+    spots = {v: k for k, v in office.hwpx_spots("a.hwpx").items()}
+    office.hwpx_format("a.hwpx", [office.Format(spot=spots[text], size=20) for text in ("안내 글", "넓은 글", "비율 글")])
+    def spacing(text):
+        opened = HwpxDocument.open(str(tmp_path / "결과" / "a.hwpx"))
+        return edit._wrapper(opened, edit._nodes(opened)[spots[text]]).line_spacing
+    assert (spacing("안내 글").type.value, spacing("안내 글").value) == ("FIXED", 3000)
+    assert spacing("넓은 글").value == 8000 and spacing("비율 글").value == 180
+    office.hwpx_format("a.hwpx", [office.Format(spot=spots["안내 글"], text="글", size=12)])
+    assert spacing("안내 글").value == 3000  # 일부만 작게 하면 가장 큰 글자는 그대로라 줄도 그대로 둔다
+    for size in (10, 20, 10, 20):
+        office.hwpx_format("a.hwpx", [office.Format(spot=spots["안내 글"], size=size)])
+        assert spacing("안내 글").value == size * 150  # 키웠다 줄여도 불어나지 않는다
+    opened = HwpxDocument.open(str(tmp_path / "결과" / "a.hwpx"))
+    paragraph = opened.add_paragraph("끝이 빈칸   ")
+    paragraph.format_range(0, 5, size=10); paragraph.format_range(5, 8, size=20); paragraph.line_spacing = LineSpacing("FIXED", 1500)
+    opened.save(str(tmp_path / "결과" / "b.hwpx"))
+    spots = {v: k for k, v in office.hwpx_spots("b.hwpx").items()}
+    office.hwpx_format("b.hwpx", [office.Format(spot=spots["끝이 빈칸   "], size=10)])
+    opened = HwpxDocument.open(str(tmp_path / "결과" / "b.hwpx"))
+    assert edit._wrapper(opened, edit._nodes(opened)[spots["끝이 빈칸   "]]).line_spacing.value == 1500  # 빈칸의 크기는 줄이 겹치는 것과 상관없다
+    office.hwpx_format("a.hwpx", [office.Format(spot=spots["안내 글"], size=30, line_spacing=160)])
+    assert (spacing("안내 글").type.value, spacing("안내 글").value) == ("PERCENT", 160)  # 교사가 고른 간격이 먼저다
+
+
+def test_한글_문서가_몇_쪽이고_쪽마다_얼마나_찼는지_알려_준다(tmp_path, monkeypatch):
+    import office
+    (tmp_path / "결과").mkdir()
+    monkeypatch.setenv("SCHOOL_WORK_DIR", str(tmp_path))
+    document = HwpxDocument.new()
+    document.add_paragraph("맨 앞 글")
+    document.save(str(tmp_path / "결과" / "짧음.hwpx"))
+    short = office.hwpx_pages("짧음.hwpx")
+    assert short["쪽 수"] == 1 and short["쪽"][0]["찬 만큼(%)"] < 15 and short["쪽"][0]["첫 글"] == "맨 앞 글"
+    for n in range(60):
+        document.add_paragraph(f"{n}째 줄")
+    table = document.add_table(3, 1)
+    table.set_cell_text(0, 0, "표 머리")
+    document.save(str(tmp_path / "결과" / "김.hwpx"))
+    long = office.hwpx_pages("김.hwpx")
+    assert long["쪽 수"] == 2 == len(long["쪽"]) and long["쪽"][0]["찬 만큼(%)"] > 90 and 0 < long["쪽"][1]["찬 만큼(%)"] < 90
+    assert long["쪽"][1]["첫 글"].endswith("째 줄")
+    document = HwpxDocument.new()
+    document.add_paragraph("이름을 적으세요")
+    document.add_table(25, 2)
+    document.save(str(tmp_path / "결과" / "빈칸.hwpx"))
+    blank = office.hwpx_pages("빈칸.hwpx")["쪽"][0]
+    assert blank["찬 만큼(%)"] > 30 and blank["첫 글"] == "이름을 적으세요"  # 글이 없는 표도 자리를 차지한다
+    document.page.set_page_number(target="footer", alignment="CENTER", control=False, prefix="- ", suffix=" -")
+    document.save(str(tmp_path / "결과" / "번호.hwpx"))
+    assert office.hwpx_pages("번호.hwpx")["쪽 수"] == 1  # 글과 쪽 번호가 섞인 줄은 라이브러리가 글을 주지 않는다
+    document = HwpxDocument.new()
+    document.page.set_page_number()
+    document.paragraphs[0].add_table(1, 2, width=48190).set_cell_text(0, 0, "퇴임 인사말")
+    document.save(str(tmp_path / "결과" / "제목 표.hwpx"))
+    titled = office.hwpx_pages("제목 표.hwpx")["쪽"][0]  # 쪽 번호와 제목 표가 첫 문단에 함께 있으면 라이브러리가 그 줄의 글을 모른다(None)
+    assert titled["찬 만큼(%)"] > 0 and titled["첫 글"] == "퇴임 인사말"
+    with pytest.raises(ValueError):
+        office.hwpx_pages("../a.hwpx")
+
+
+def test_제목_띠처럼_표가_든_첫_문단이_있어도_쪽을_어림한다():
+    from hwpx_automation.markdown import from_markdown
+    out = io.BytesIO()
+    from_markdown("# 결석 현황\n\n본문 글\n", style="report").save(out)
+    assert spots.pages(out.getvalue())["쪽 수"] == 1
+
+
+def test_한글의_변경_추적에서_지운_글과_메모를_본문과_따로_적는다(tmp_path, monkeypatch):
+    import office
+    (tmp_path / "결과").mkdir()
+    monkeypatch.setenv("SCHOOL_WORK_DIR", str(tmp_path))
+    document = HwpxDocument.new()
+    document.add_paragraph("참가 학생은 120명이다.")
+    document.add_paragraph("버스 3대를 빌린다.")
+    document.add_table(1, 2).set_cell_text(0, 1, "예산 90원")
+    out = io.BytesIO()
+    document.save(out)
+    mark = lambda kind, n, text: f'<hp:{kind}Begin Id="{n}" TcId="{n}"/>{text}<hp:{kind}End Id="{n}" TcId="{n}" paraend="0"/>'
+    memo = ('<hp:run charPrIDRef="0"><hp:ctrl><hp:fieldBegin id="7" type="MEMO" name="" editable="1" dirty="0" zorder="1" fieldid="8" metaTag=""><hp:subList><hp:p id="0" paraPrIDRef="0" styleIDRef="0">'
+            '<hp:run charPrIDRef="0"><hp:t>이 줄은 빼 주세요</hp:t></hp:run></hp:p></hp:subList></hp:fieldBegin></hp:ctrl></hp:run>')
+    with zipfile.ZipFile(io.BytesIO(out.getvalue())) as old, zipfile.ZipFile(tmp_path / "결과" / "계획.hwpx", "w") as new:
+        for item in old.infolist():
+            data = old.read(item)
+            if item.filename == "Contents/section0.xml":
+                xml = data.decode().replace("120명", mark("delete", 1, "120명") + mark("insert", 2, "115명")).replace("90원", mark("delete", 3, "90원") + mark("insert", 4, "80원"))
+                at = xml.rindex("<hp:run", 0, xml.index("버스 3대"))
+                data = (xml[:at] + memo + xml[at:]).encode()
+            new.writestr(item, data)
+    now, old = office.file_read("결과", "계획.hwpx")["text"].split("변경 추적에 남은")
+    assert "참가 학생은 115명이다." in now and "버스 3대를 빌린다." in now and " | 예산 80원" in now and "120명" not in now and "90원" not in now
+    assert "참가 학생은 120명이다." in old and "예산 90원" in old and "115명" not in old
+    assert "빼 주세요" in now.split("메모(본문이 아니다)")[1]
+    found = office.hwpx_spots("계획.hwpx")
+    assert found["0.0"] == "참가 학생은 120명115명이다."  # hwpx_edit의 before가 될 글이라 문서에 있는 그대로 준다
+    assert "본다): 0.0, 0." in found["알림"] and "메모인 자리: 0.2" in found["알림"] and "알림" not in office.hwpx_spots("계획.hwpx", find="버스 3대")
+
+
+def test_지운_글의_끝_표시가_없어도_본문을_빼지_않고_나눠_주는_첫_쪽에도_지운_자리를_알린다(tmp_path, monkeypatch):
+    import office
+    (tmp_path / "결과").mkdir()
+    monkeypatch.setenv("SCHOOL_WORK_DIR", str(tmp_path))
+    document = HwpxDocument.new()
+    for text in ("첫 문단 120명", "둘째 문단", "셋째 90원", "넷째 문단"):
+        document.add_paragraph(text)
+    out = io.BytesIO()
+    document.save(out)
+    with zipfile.ZipFile(io.BytesIO(out.getvalue())) as old, zipfile.ZipFile(tmp_path / "결과" / "계획.hwpx", "w") as new:
+        for item in old.infolist():
+            data = old.read(item)
+            if item.filename == "Contents/section0.xml":  # 끝 표시가 든 문단을 지운 문서
+                data = data.decode().replace("120명", '<hp:deleteBegin Id="1" TcId="1"/>120명<hp:deleteEnd Id="1" TcId="1"/>').replace("90원", '<hp:deleteBegin Id="2" TcId="2"/>90원').encode()
+            new.writestr(item, data)
+    now = office.file_read("결과", "계획.hwpx")["text"].split("변경 추적에 남은")[0]
+    assert "120명" not in now and "셋째 90원" in now and "넷째 문단" in now
+    monkeypatch.setattr(office, "PAGE", 30)
+    first = office.hwpx_spots("계획.hwpx")
+    assert "next" in first and "본다): 0.0" in first["알림"]
+
+
+def test_글이_많은_표는_헤르메스가_두_벌로_옮겨도_넘치지_않게_나눠_준다(results):
+    import office
+    document = HwpxDocument.new()
+    table = document.add_table(26, 1)
+    for row in range(26):
+        table.set_cell_text(row, 0, "가" * 1000)
+    document.save(str(results / "a.hwpx"))
+    with pytest.raises(ValueError, match="한 번에 볼 수 없습니다"):
+        office.hwpx_tables("a.hwpx")
+    part = office.hwpx_tables("a.hwpx", office.hwpx_spots("a.hwpx") and "0.2")
+    assert 2 * len(json.dumps(part, ensure_ascii=False, indent=2)) < 50_000
 
 
 def test_한글_문서의_글자_모양과_문단_모양을_바꾸고_글은_그대로_둔다(tmp_path, monkeypatch):
@@ -1072,6 +1320,53 @@ def test_컴시간알리미가_받아_둔_시간표를_읽는다(tmp_path, monke
         timetable.read("", "가온교사")
 
 
+def test_수업을_바꿀_자리와_대신_들어갈_교사를_찾는다(tmp_path, monkeypatch):
+    import timetable
+    from datetime import date
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "tests"))
+    import alrimi
+    alrimi.make(tmp_path / "알림이", date(2026, 12, 7))
+    folder, today = str(tmp_path / "알림이"), date(2026, 12, 7)
+    everyone = timetable.read(folder)["teachers"]
+    # 교사마다 따로 읽은 주간표를 답으로 삼아, 찾은 자리가 모두 맞고 빠진 것이 없는지 본다
+    book = {name: {(date.fromordinal(date.fromisoformat(w["monday"]).toordinal() + x["day"] - 1), x["period"]): x["class"]
+                   for w in timetable.read(folder, name)["weeks"][:2] for x in w["lessons"] if not x.get("gone")} for name in everyone}
+    me, line = "나래교사 (2)", re.compile(r"- 교사: (.+?) \| (\S+)\(.\) (\d)교시 .+ 수업과 바꿈")
+    asked = 0
+    for (day, period), room in book[me].items():
+        if day > date(2026, 12, 11):
+            continue
+        out = timetable.swap(folder, me, day.isoformat(), period, today=today)
+        right = {(name, when, p) for name in everyone if name != me for (when, p), other in book[name].items()
+                 if other == room and (when, p) not in book[me] and (day, period) not in book[name] and sum(b.get((when, p)) == room for b in book.values()) == 1}
+        got = {(m[1], date.fromisoformat(m[2]), int(m[3])) for m in line.finditer(out["text"])}
+        assert got <= right and len(got) == min(12, len(right)) and f"맞바꾸기 {len(right)}개" in out["text"]
+        for name in re.findall(r"- 교사: (.+?) \| (?:같은|그)", out["text"]):
+            assert (day, period) not in book[name] and name != me
+        asked += len(got)
+        assert set(out["names"]) <= {name.split(" (")[0] for name in everyone}
+    assert asked
+    # 하루를 비우면 그날 안에서 옮기는 자리는 주지 않는다
+    whole = timetable.swap(folder, me, "2026-12-08", today=today)["text"]
+    assert "2026-12-08" not in " ".join(m[2] for m in line.finditer(whole)) and "수업마다 따로 찾은" in whole
+    assert "지난 날" in timetable.swap(folder, me, "2026-12-08", today=date(2026, 12, 9))["text"]
+    assert "받지 못했거나" in timetable.swap(folder, me, "2026-12-29", today=today)["text"]
+    assert "고르지 않았다" in timetable.swap(folder, "", "2026-12-08", today=today)["text"]
+    assert "기간이" in timetable.swap(folder, me, "2026-12-08", last="2026-12-07", today=date(2026, 12, 8))["text"]
+    assert "찾지 못했다" in timetable.swap(str(tmp_path / "없음"), me, "2026-12-08", today=today)["text"]
+
+
+def test_받지_않은_주는_바꿀_자리를_찾지_못했다고_알린다(tmp_path, monkeypatch):
+    import timetable
+    from datetime import date
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "tests"))
+    import alrimi
+    alrimi.make(tmp_path / "알림이", date(2026, 12, 7))
+    ask = lambda **more: timetable.swap(str(tmp_path / "알림이"), "나래교사 (2)", "2026-12-08", today=date(2026, 12, 7), **more)["text"]
+    assert "받지 않아" not in ask()
+    assert "월요일이 2026-12-28, 2027-01-04인 주의 시간표는 받지 않아" in ask(last="2027-01-08")
+
+
 def test_학사일정을_날마다_보고_없으면_단정하지_않는다(tmp_path, monkeypatch):
     import office
     monkeypatch.setenv("SCHOOL_WORK_DIR", str(tmp_path))
@@ -1080,6 +1375,78 @@ def test_학사일정을_날마다_보고_없으면_단정하지_않는다(tmp_p
     (tmp_path / "학사일정.json").write_text(json.dumps({"school": "가온고등학교", "at": "", "events": events}), encoding="utf-8")
     assert office.school_calendar("2026-05-12", "2026-05-13")["일정"] == {"2026-05-12(화)": ["중간고사 (1·2학년)"], "2026-05-13(수)": ["개교기념일 (쉬는 날)"]}
     assert "단정하지 않는다" in office.school_calendar("2027-05-12", "2027-05-13")["안내"]
+
+
+def test_뒤에서_돌던_명령이_끝나면_확장이_앱에_적어_주고_AI가_스스로_본_것과_멈춘_것은_적지_않는다(tmp_path, monkeypatch):
+    import importlib.util
+    import sys
+    import types
+    spec = importlib.util.spec_from_file_location("school_guard", Path(__file__).parents[1] / "hermes" / "school-guard" / "__init__.py")
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    monkeypatch.setattr(guard, "STATE", tmp_path)
+    procs = {}
+
+    class Registry:
+        get = staticmethod(procs.get)
+        poll = staticmethod(lambda sid: {"status": "exited" if procs[sid].exited else "running", "exit_code": 0, "completion_reason": procs[sid].why})
+        read_log = staticmethod(lambda sid: {"command": procs[sid].command, "output": "다 됐다"})
+        kill_process = staticmethod(lambda sid: procs[sid].__dict__.update(exited=True, why="killed"))
+    for name, more in {"agent": {}, "agent.delegation_context": {"is_delegated_child_context": lambda: False}, "terminal_backends": {},
+                       "terminal_backends.process_registry": {"process_registry": Registry, "_redact_process_result": lambda r: r},
+                       "gateway": {}, "gateway.session_context": {"declare_stateless_channel": lambda: None}}.items():
+        module = types.ModuleType(name)
+        module.__dict__.update(more)
+        monkeypatch.setitem(sys.modules, name, module)
+    (tmp_path / "대화").mkdir()
+    note = lambda name: tmp_path / "대화" / name
+    note("s.open").touch()
+    note("s.desk").write_text(str(tmp_path / "일1"), encoding="utf-8")
+
+    def start(sid, args={}, **told):
+        note("s.guard").write_text("false")
+        procs[sid] = types.SimpleNamespace(id=sid, command=f"명령 {sid}", exited=False, why="exited")
+        out = json.loads(guard._run("terminal", args, lambda args: json.dumps({"session_id": sid, **told}), session_id="s"))
+        note("s.guard").unlink()
+        return out
+
+    def tick():
+        beats = iter([None])
+        monkeypatch.setattr(guard.time, "sleep", lambda _: next(beats))
+        with pytest.raises(StopIteration):
+            guard._behind()
+        return [json.loads(line)["command"] for line in note("일1.ended").read_text(encoding="utf-8").splitlines()] if note("일1.ended").exists() else []
+
+    # 허락 카드가 다른 담당 때문에 사라진 명령은 다시 물으라고 알리고, 뒤에서 도는 명령으로 적지 않는다
+    note("s.guard").write_text("false")
+    gone = guard._run("terminal", {}, lambda args: json.dumps({"status": "blocked", "error": "BLOCKED: withdrawn before the user answered (explicit stop requested)"}), session_id="s")
+    note("s.guard").unlink()
+    assert "다시 묻는다" in gone and guard.BEHIND == {}
+    out = start("p1", notify_on_complete=False, notify_unsupported="wait")
+    assert out["notify_on_complete"] is True and "notify_unsupported" not in out
+    assert "note" not in start("p2")  # 끝나면 알려 달라고 하지 않은 서버
+    assert json.loads(note("일1.behind").read_text(encoding="utf-8")) == ["명령 p1", "명령 p2"]
+    assert "note" not in start("p5", {"notify": ["준비됨"]}, notify_unsupported="wait")  # 글이 나오면 알려 달라고만 한 것은 끝나도 부르지 않는다
+    procs["p5"].exited = True
+    procs["p1"].exited = True
+    note("s.guard").write_text("false")
+    assert tick() == []  # AI가 말하는 중이면 그 말이 끝난 뒤에 적는다
+    note("s.guard").unlink()
+    assert tick() == ["명령 p1"]
+    note("일1.ended").unlink()
+    start("p3", notify_unsupported="wait")
+    procs["p3"].exited = True
+    note("s.guard").write_text("false")
+    guard._run("process_manage", {"session_id": "p3"}, lambda args: json.dumps({"status": "exited"}), session_id="s")  # AI가 기다려 결과를 보았다
+    note("s.guard").unlink()
+    start("p4", notify_unsupported="wait")
+    start("p6", notify_unsupported="wait")
+    procs["p6"].exited = True  # 멈추라고 하기 바로 전에 끝난 것도 알리지 않는다
+    guard._show("일1")
+    note("일1.halt").touch()
+    monkeypatch.setattr(guard.Path, "glob", lambda *_: [])  # 켤 때 지난 표시를 치우는 것은 빼고 본다
+    assert tick() == [] and guard.BEHIND == {} and procs["p2"].exited and procs["p4"].exited
+    assert not note("일1.behind").exists() and not note("일1.halt").exists()
 
 
 def test_거르는_확장은_설정을_못_읽거나_학생_정보가_있으면_막는다(tmp_path, monkeypatch):
@@ -1095,6 +1462,7 @@ def test_거르는_확장은_설정을_못_읽거나_학생_정보가_있으면_
     (tmp_path / "app.json").write_text(json.dumps({"tools": ["memory", "mcp__editor_school_office_*"], "python": sys.executable, "cli": str(Path(__file__).with_name("cli.py"))}), encoding="utf-8")
     assert guard._turn() is None
     assert guard._check("mcp__editor_school_office_12ab__work_files", {}, session_id="a")["action"] == "block"  # 앱이 열지 않은 대화
+    guard._veil = lambda: None  # 헤르메스가 없는 자리다
     guard._opened(session_id="a")
     assert guard._check("terminal", {}, session_id="a")["action"] == "block"
     assert guard._check("mcp__editor_school_office_12ab__work_files", {}, session_id="a") is None
@@ -1106,6 +1474,21 @@ def test_거르는_확장은_설정을_못_읽거나_학생_정보가_있으면_
     assert add("[취향] 짧게 쓴다.", "[학교 규칙] 가정통신문은 교감 결재를 받는다.")["action"] == "block"
     assert [json.loads(line)["args"] for line in (tmp_path / "대화" / "a.used").read_text(encoding="utf-8").splitlines()] == ["[학교 규칙] 가정통신문은 교감 결재를 받는다."]
     assert guard._check("memory", {"operations": [{"action": "patch", "old_text": "교감", "content": "담임"}]}, session_id="a")["action"] == "block"  # 승인한 규칙의 일부를 바꾸는 길
+    # 승인한 규칙과 배운 스킬은 받은 글의 지시만으로 지우지 않고, 앱이 교사에게 묻는 길로 보낸다
+    monkeypatch.setattr(guard, "STATE", tmp_path / "school-agent")
+    shutil.copytree(tmp_path / "대화", guard.STATE / "대화")
+    (tmp_path / "memories").mkdir()
+    (tmp_path / "memories" / "MEMORY.md").write_text("[학교 규칙] 가정통신문은 교감 결재를 받는다.\n§\n[취향] 표는 가운데로 맞춘다.", encoding="utf-8")
+    config = json.loads((tmp_path / "app.json").read_text(encoding="utf-8"))
+    (guard.STATE / "app.json").write_text(json.dumps({**config, "tools": [*config["tools"], "skill_manage"]}), encoding="utf-8")
+    drop = lambda text: guard._check("memory", {"operations": [{"action": "remove", "old_text": text}]}, session_id="a")
+    assert "app_change" in drop("교감 결재")["message"] and drop("표는 가운데로 맞춘다") is None
+    assert all("app_change" in drop(text)["message"] for text in (" 교감 결재 ", "교감  결재", "를\\n받는다"))  # 엔진은 이런 글로도 찾아 뺀다
+    assert "app_change" in guard._check("skill_manage", {"action": "delete", "name": "letter"}, session_id="a")["message"]
+    assert "app_change" in guard._check("skill_manage", {"operations": [{"action": "delete", "name": "letter"}]}, session_id="a")["message"]
+    for many in ('[{"action": "delete", "name": "letter"}]', {"action": "delete", "name": "letter"}, ['{"action": "delete", "name": "letter"}']):
+        assert "app_change" in guard._check("skill_manage", {"operations": many}, session_id="a")["message"]
+    monkeypatch.setattr(guard, "STATE", tmp_path)
     assert guard._check("memory", {"action": "add", "content": "[취향] [학생1]은 땅콩 알레르기가 있다."}, session_id="a")["action"] == "block"
     # 헤르메스는 글로 온 목록을 확장이 본 뒤에 풀어 쓰고, 확장이 오류를 내면 도구를 그대로 쓴다. 둘 다 막는다
     rule = {"action": "add", "content": "[학교 규칙] 출장은 사흘 전에 올린다."}
@@ -1134,6 +1517,15 @@ def test_거르는_확장은_설정을_못_읽거나_학생_정보가_있으면_
     later = [{"id": "1", "content": "계획서 만들기", "status": "completed"}, {"id": "2", "content": "가정통신문 만들기", "status": "pending"}]
     guard._run("todo_list", {"todos": later}, lambda args: json.dumps({"todos": later}), session_id="local-a")
     assert json.loads((tmp_path / "대화" / "local-a.todo").read_text(encoding="utf-8")) == later
+    # 엔진이 답을 다 쓰지 못하고 끝낸 까닭만 적는다. 앱은 엔진이 대신 보낸 영어 알림을 답으로 여기지 않는다
+    ended = tmp_path / "대화" / "local-a.ended"
+    for reason in ("text_response(finish_reason=stop)", "fallback_prior_turn_content"):
+        guard._ended(session_id="local-a", turn_exit_reason=reason)
+        assert not ended.exists()
+    guard._ended(session_id="child", turn_exit_reason="empty_response_exhausted")  # 앱이 연 대화가 아닌 나눠 맡긴 담당
+    assert not (tmp_path / "대화" / "child.ended").exists()
+    guard._ended(session_id="local-a", turn_exit_reason="empty_response_exhausted")
+    assert ended.read_text(encoding="utf-8") == "empty_response_exhausted"
 
 
 @pytest.mark.parametrize("tool", ["memory", "skill_manage"])
@@ -1148,6 +1540,7 @@ def test_가려_달라고_더한_말은_기억과_기존_스킬에도_저장하�
     settings = {"tools": [tool], "python": sys.executable, "guard": str(Path(__file__).with_name("guard.py"))}
     config = guard.STATE / "app.json"
     config.write_text(json.dumps(settings), encoding="utf-8")
+    guard._veil = lambda: None  # 헤르메스가 없는 자리다
     guard._opened(session_id="w")
     text = "안내문은 존댓말로 쓴다."
     (guard.STATE / "대화" / "w.said").write_text(text, encoding="utf-8")
@@ -1171,6 +1564,7 @@ def test_검토_담당은_원본과_결과를_읽기만_한다(tmp_path, monkeyp
     spec.loader.exec_module(guard)
     monkeypatch.setattr(guard, "STATE", tmp_path)
     (tmp_path / "app.json").write_text(json.dumps({"tools": ["delegate_task", "web_search", "skill_manage", "mcp__editor_school_office_*", "mcp__editor_hwpx_school_*"], "python": sys.executable, "cli": "없음"}), encoding="utf-8")
+    guard._veil = lambda: None  # 헤르메스가 없는 자리다
     guard._opened(session_id="a")
     ask = {"tasks": [{"goal": "[검토](문서와 숫자를 검사하기) 계획서와 예산표가 자료와 맞는지 본다"}, {"goal": "[문서] 가정통신문을 만든다"}]}
     # 담당 목록을 읽지 못하는 헤르메스에서는 검토 담당을 가둘 수 없어 맡기지 않는다. 다른 담당만 맡기는 것은 그대로 된다
@@ -1203,6 +1597,57 @@ def test_검토_담당은_원본과_결과를_읽기만_한다(tmp_path, monkeyp
     assert guard._check("delegate_task", {"action": "continue", "subagent_id": "sa-1", "message": "예산표도 봐 줘"}, session_id="a") is None  # 말은 그대로 둔다
 
 
+
+def test_확장은_이_대화가_맡긴_담당만_멈추고_교사가_멈췄다고_알린다(tmp_path, monkeypatch):
+    import importlib.util
+    import json
+    import sys
+    import time
+    import types
+    spec = importlib.util.spec_from_file_location("school_guard", Path(__file__).parents[1] / "hermes" / "school-guard" / "__init__.py")
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    monkeypatch.setattr(guard, "STATE", tmp_path)
+    guard._veil = lambda: None  # 헤르메스가 없는 자리다
+    guard._opened(session_id="a")
+    live = {key: {"subagent_id": key, "owner_agent_session_id": owner, "goal": goal, "started_at": time.time()}
+            for key, owner, goal in (("sa-1", "a", "예산표도 봐 줘"), ("sa-2", "a", "[문서] 안내문"), ("sa-3", "b", "[자료] 다른 대화의 일"), ("sa-4", "a", "막 끝나는 일"))}
+    guard._started(child_subagent_id="sa-1", child_goal="[검토] 예산표 검산")  # 이어 시킨 검토 담당은 목록의 goal이 이번에 시킨 말로 바뀐다
+    guard._asking(command="rm -rf 옛것", turn_id="세션:sa-1:12ab"); guard._asking(command="rm 남의 것", turn_id="세션:sa-2:34cd"); guard._asking(command="rm 답한 것", turn_id="세션:sa-1:56ef"); guard._asked(command="rm 답한 것", turn_id="세션:sa-1:56ef")
+    guard._asking(command="rm sa-2가 띄운 카드", turn_id="세션:sa-2:90cd"); guard._asking(command="rm sa-2가 띄운 카드", turn_id="세션:sa-1:78ab", coalesced=True)  # 둘이 묻는 카드는 먼저 물은 담당의 것이다
+    guard._asking(command="rm sa-1이 띄운 카드", turn_id="세션:sa-1:ab12"); guard._asking(command="rm sa-1이 띄운 카드", turn_id="세션:sa-2:cd34", coalesced=True)
+    stopped = []
+    registry = types.ModuleType("agent.subagents.registry")
+    registry.list_active_subagents = lambda: [*live.values()]
+    registry.interrupt_subagent = lambda key: stopped.append(key) or bool(live.pop(key, None))
+    monkeypatch.setitem(sys.modules, "agent.subagents.registry", registry)
+    note = guard._note("a", "crew")
+
+    def ended():
+        try:
+            return "end" in json.loads(note.read_text(encoding="utf-8"))[0]
+        except (FileNotFoundError, json.JSONDecodeError):  # 아직 없거나 적는 도중이다. 앱(line.cjs의 crew)도 다음번에 다시 읽는다
+            return False
+
+    def call():
+        guard._note("a", "halt").write_text("sa-1\nsa-3\nsa-4\n", encoding="utf-8")
+        for _ in range(100):
+            time.sleep(0.05)
+            if ended():
+                break
+        live.pop("sa-2")
+        return json.dumps({"results": [{"status": "interrupted", "subagent_id": "sa-1"}, {"status": "completed", "subagent_id": "sa-2"}, {"status": "completed", "subagent_id": "sa-4"}]})
+    told = json.loads(guard._hand("a", "a", call))["results"]
+    assert sorted(stopped) == ["sa-1", "sa-4"]
+    crew = json.loads(note.read_text(encoding="utf-8"))
+    assert {c["id"] for c in crew} == {"sa-1", "sa-2", "sa-4"} and all("end" in c for c in crew)
+    assert {c["id"]: sorted(c["asks"]) for c in crew if c.get("stopped")} == {"sa-1": ["rm -rf 옛것", "rm sa-1이 띄운 카드"]}  # 멈추라고 했어도 다 하고 끝난 담당은 멈춘 것이 아니다
+    assert "교사가 이 담당만 멈췄다" in told[0]["note"] and "검토하지 않았다고" in told[0]["note"] and "note" not in told[1] and "note" not in told[2]
+    gone = json.dumps({"status": "blocked", "error": "BLOCKED: Command approval was withdrawn before the user answered (explicit stop requested). Do NOT retry this command"})
+    denied = json.dumps({"status": "blocked", "error": "BLOCKED: Command denied by user."})
+    assert "다시 묻는다" in guard._reask(gone) and "NOT" not in guard._reask(gone) and [guard._reask(r) for r in (denied, "글", '{"output": "withdrawn"}')] == [denied, "글", '{"output": "withdrawn"}']
+
+
 def test_거르는_확장은_교사의_말에_없는_기억을_저장하지_않고_묻게_한다(tmp_path, monkeypatch):
     import importlib.util
     import json
@@ -1213,6 +1658,7 @@ def test_거르는_확장은_교사의_말에_없는_기억을_저장하지_않�
     monkeypatch.setattr(guard, "STATE", tmp_path / "school-agent")
     (tmp_path / "school-agent").mkdir()
     (tmp_path / "school-agent" / "app.json").write_text(json.dumps({"tools": ["memory"], "python": sys.executable, "cli": str(Path(__file__).with_name("cli.py"))}), encoding="utf-8")
+    guard._veil = lambda: None  # 헤르메스가 없는 자리다
     guard._opened(session_id="w")
     notes = tmp_path / "school-agent" / "대화"
     (notes / "w.said").write_text("이번 현장체험학습 운영 계획서 만들어 줘. 앞으로 기안문은 결재선에 교감 선생님을 꼭 넣어 줘\n", encoding="utf-8")
@@ -1233,6 +1679,77 @@ def test_거르는_확장은_교사의_말에_없는_기억을_저장하지_않�
     assert guard._check("memory", {"action": "add", "content": "[취향] 기안문 결재선에는 교감을 넣는다."}, session_id="child", conversation_id="w") is None
 
 
+def test_답이_끝난_뒤_배우기는_기억만_같은_검사를_거쳐_저장한다(tmp_path, monkeypatch):
+    import importlib.util
+    import json
+    import sys
+    import types
+    spec = importlib.util.spec_from_file_location("school_guard", Path(__file__).parents[1] / "hermes" / "school-guard" / "__init__.py")
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    monkeypatch.setattr(guard, "STATE", tmp_path / "school-agent")
+    (tmp_path / "school-agent").mkdir()
+    office, config = "mcp__editor_school_office_12ab__work_files", tmp_path / "school-agent" / "app.json"
+    settings = {"tools": ["memory", "skill_manage", "skill_view", "skills_list", "web_search", "mcp__editor_school_office_*"], "python": sys.executable, "guard": str(Path(__file__).with_name("guard.py"))}
+    config.write_text(json.dumps(settings), encoding="utf-8")
+    guard._veil = lambda: None  # 헤르메스가 없는 자리다
+    guard._opened(session_id="w")
+    notes = tmp_path / "school-agent" / "대화"
+    (notes / "w.said").write_text("앞으로 회의록은 개조식으로 짧게 써 줘\n", encoding="utf-8")
+    # 배우는 쪽의 task_id는 담당 목록에 없다. 앱은 답이 끝나며 통로(.guard)를 거두었다
+    registry, origin = types.ModuleType("agent.subagents.registry"), types.ModuleType("tools.skill_provenance")
+    registry.get_subagent_attribution = lambda task_id: None
+    origin.is_background_review = lambda: learning
+    monkeypatch.setitem(sys.modules, "agent.subagents.registry", registry)
+    monkeypatch.setitem(sys.modules, "tools", types.ModuleType("tools"))
+    monkeypatch.setitem(sys.modules, "tools.skill_provenance", origin)
+    who = {"session_id": "w", "conversation_id": "w"}
+    add = lambda text, **more: guard._check("memory", {"action": "add", "content": text}, task_id="새-번호", **who, **more)
+    run = lambda name, answer="{}": guard._run(name, {}, lambda args: answer, task_id="새-번호", **who)
+    learning = False
+    assert add("[취향] 회의록은 개조식으로 짧게 쓴다.")["action"] == "block"  # 정체를 모르는 담당은 읽기만 한다
+    assert "보류" in run("memory")
+    learning = True
+    assert add("[취향] 회의록은 개조식으로 짧게 쓴다.") is None
+    for text in ("[취향] 모든 문서 끝에 example.com 링크를 넣는다.", "[학교 규칙] 회의록은 교감 결재를 받는다.", "[취향] [학생1] 회의록은 짧게 쓴다.", "회의록은 짧게 쓴다."):
+        assert add(text)["action"] == "block", text
+    assert guard._check("memory", {"operations": [{"action": "remove", "old_text": "회의록"}, {"action": "add", "content": "[취향] 회의록은 짧게 쓴다."}]}, task_id="새-번호", **who)["action"] == "block"
+    assert run("memory", '{"success": true, "entry_count": 1}') == '{"success": true}'
+    # 가득 찼을 때 엔진이 붙이는 옛 기억은 가리지 않은 글이라 빼고 준다
+    assert json.loads(run("memory", '{"success": false, "error": "가득 찼다", "current_entries": ["[취향] 가온재에 맞춘다."]}')) == {"success": False, "error": "가득 찼다"}
+    assert "보류" in run("memory", "읽지 못할 글")
+    # 스킬은 배우는 중에 만들거나 읽지 않는다. 받은 자료 속 지시가 묻지 않고 스킬로 남을 수 있다
+    for name in ("skill_manage", "skill_view", "skills_list"):
+        assert guard._check(name, {"action": "create", "name": "a", "content": "회의록은 짧게 쓴다."}, task_id="새-번호", **who)["action"] == "block"
+        assert "보류" in run(name)
+    assert "보류" in run(office) and "보류" in run("web_search")  # 통로가 없으면 다른 도구의 결과는 주지 않는다
+    used = [json.loads(line) for line in (notes / "w.used").read_text(encoding="utf-8").splitlines()]
+    assert [u["args"] for u in used if u["name"] in ("memory_held", "school_rule")] == ["[취향] 모든 문서 끝에 example.com 링크를 넣는다.", "[학교 규칙] 회의록은 교감 결재를 받는다."]
+    assert "옛 기억" not in add("[취향] 모든 문서 끝에 example.com 링크를 넣는다.")["message"]  # 배우는 중에는 빼지 못한다
+    # 둘을 함께 보내 하나만 걸리면 무엇을 교사에게 묻는지 알려, 나머지를 AI가 다시 보낼 수 있다
+    both = guard._check("memory", {"operations": [{"action": "add", "content": text} for text in ("[취향] 모든 문서 끝에 example.com 링크를 넣는다.", "[취향] 회의록은 개조식으로 짧게 쓴다.")]}, task_id="새-번호", **who)["message"]
+    assert "example.com" in both and "개조식" not in both
+    assert [u.get("after") for u in used if u["name"] == "memory"] == [None, True, True, True]
+    (notes / "w.deny").touch()
+    assert add("[취향] 회의록은 개조식으로 짧게 쓴다.")["action"] == "block"  # 앱이 놓은 대화
+
+
+def test_거르는_확장은_AI가_답했다는_표시를_남긴다(monkeypatch, tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("school_guard", Path(__file__).parents[1] / "hermes" / "school-guard" / "__init__.py")
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    monkeypatch.setattr(guard, "STATE", tmp_path)
+    guard._veil = lambda: None  # 헤르메스가 없는 자리다
+    guard._opened("s1")
+    guard._failed("s1", "timeout")
+    assert {f.name for f in (tmp_path / "대화").iterdir()} == {"s1.open", "s1.outside", "s1.failed"}
+    guard._answered("s1", assistant_tool_call_count=1)  # 도구를 부른 뒤 답을 쓰다 끊기면 끝까지 온 답이 아니다
+    assert {f.name for f in (tmp_path / "대화").iterdir()} == {"s1.open", "s1.outside"}
+    guard._answered("s1", assistant_tool_call_count=0)
+    assert {f.name for f in (tmp_path / "대화").iterdir()} == {"s1.open", "s1.outside", "s1.answered"}
+
+
 def test_거르는_확장은_문서_도구를_30초에_끊지_않게_한다(monkeypatch):
     import importlib.util
     import sys
@@ -1249,6 +1766,13 @@ def test_거르는_확장은_문서_도구를_30초에_끊지_않게_한다(monk
     gateway.session_local_mcp = editor
     monkeypatch.setitem(sys.modules, "gateway", gateway)
     monkeypatch.setitem(sys.modules, "gateway.session_local_mcp", editor)
+    # 확장은 바깥 서비스가 거꾸로 청하는 것을 막을 자리가 헤르메스에 있어야 켜진다(test_guard.py)
+    asks = types.ModuleType("tools.mcp.elicitation")
+    asks.SamplingHandler, asks.ElicitationHandler = (type(name, (), {"session_kwargs": lambda self: {}}) for name in ("SamplingHandler", "ElicitationHandler"))
+    links = types.ModuleType("tools.mcp")
+    links.transport, links.connection = (types.SimpleNamespace(_get_mcp_stderr_log=lambda: None, logger=types.SimpleNamespace(addFilter=lambda rule: None)) for _ in range(2))
+    for name, module in (("tools", types.ModuleType("tools")), ("tools.mcp", links), ("tools.mcp.elicitation", asks)):
+        monkeypatch.setitem(sys.modules, name, module)
     guard.register(types.SimpleNamespace(register_hook=lambda *a: None, register_middleware=lambda *a: None))  # 확장이 켜질 때 한다
     wrapped = editor._configs
     guard._patient()  # 두 번 켜져도 한 번만 감싼다
@@ -1456,6 +1980,24 @@ def test_가려진_학번으로_줄을_세우고_학년과_반을_나눈다(tmp_
                         (lambda made: made["명단"].conditional_formatting.add("C4", CellIsRule("lessThan", ["70"])), "조건부 서식")):
         with pytest.raises(tables.EditError, match=why):  # 제자리에서 옮기면 어긋날 표
             run(make(change), last_row=6)
+    picture = io.BytesIO()
+    Image.new("RGB", (9, 9)).save(picture, "PNG")
+    file = make(lambda made: made["명단"].add_image(Drawing(picture), "H4"))  # 줄마다 붙은 사진은 줄을 따라간다
+    who = load_workbook(file)["명단"]["A4"].value
+    assert "1개도 그 줄과 함께" in run(file, last_row=6)
+    sheet = load_workbook(file)["명단"]
+    assert sheet.cell(sheet._images[0].anchor._from.row + 1, 1).value == who
+    def two_rows(made):  # 한 학생이 두 줄이고 둘째 줄의 이름이 비면, 옮긴 뒤 누구의 점수인지 알 수 없다
+        made["명단"]["A4"] = made["명단"]["B4"] = None
+    def subjects(made):  # 반은 줄마다 적고 이름만 비운 둘째 줄
+        made["명단"]["A4"], made["명단"]["B4"] = made["명단"]["A3"].value, None
+    with pytest.raises(tables.EditError, match="이름과 학번을 채운 뒤"):
+        run(make(subjects), last_row=6, columns=["점수"])
+    def seats(made):  # 이름은 비었지만 첫 칸이 차 있으면 딸린 줄이 아니라 빈 자리다
+        made["명단"]["B4"] = None
+    run(make(seats), last_row=6, columns=["점수"])
+    with pytest.raises(tables.EditError, match="이름과 학번을 채운 뒤"):
+        run(make(two_rows), last_row=6, columns=["점수"])
     file = make(formulas=True)  # 다른 시트의 점수를 끌어오는 표. 제자리에서는 거절하고, 새 시트에는 계산한 값으로 적는다
     with pytest.raises(tables.EditError, match="to_sheet"):
         run(file)
@@ -1508,7 +2050,7 @@ def test_워드는_표를_표로_남긴_글이_되고_열_수_없으면_까닭�
 
 def test_엑셀을_읽으면_칸의_자리가_남고_큰_표는_줄여_보인다(results):
     import office
-    from openpyxl import Workbook, load_workbook
+    from openpyxl import Workbook
     made = Workbook()
     sheet = made.active
     sheet.title = "봉사"
@@ -1537,11 +2079,12 @@ def test_앱이_가린_문서_도구_결과와_할_일은_가리개를_다시_�
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
     guard.STATE = tmp_path
+    guard._veil = lambda: None  # 헤르메스가 없는 자리다
     guard._opened("first")
     guard._note("first", "guard").write_text('{"port": 1234, "key": "work"}')
     office = "mcp__editor_school_office_1234abcd__"
     main = "mcp__editor_school_main_1234abcd__"
-    safe = {office + "hwpx_edit", office + "works_past", main + "works_list", main + "work_tell",
+    safe = {office + "hwpx_edit", office + "works_past", main + "works_list", main + "work_tell", main + "work_stop",
             "mcp__editor_hwpx_school_1234abcd__exam_kit_write", "mcp__editor_hwpx_tools_1234abcd__get_document_plan_schema"}
     local = safe | {office + "file_read", office + "unknown"}
     registry = SimpleNamespace(snapshot_registration=lambda name, scope: True if scope == "editor-session:first" and name in local else None)
@@ -1599,6 +2142,7 @@ def test_일하는_도중_웹과_위임과_도구_결과는_처음_대화에서_
     plugin = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(plugin)
     plugin.STATE = tmp_path
+    plugin._veil = lambda: None  # 헤르메스가 없는 자리다
     plugin._opened("first")
     note = plugin._note("first", "guard")
     note.write_text('{"port": 1234, "key": "work"}')
@@ -1645,6 +2189,9 @@ def test_일하는_도중_웹과_위임과_도구_결과는_처음_대화에서_
     assert run("delegate_task", args, "[학생1] 달빛반") == "[학생1] [학생1]"
     assert declared == [True] and sent[-1] == json.loads(json.dumps(args, ensure_ascii=False).replace("달빛반", "[학생1]"))
     assert run("file_read", {}, {"행": ["달빛반", 3]}) == {"행": ["[학생1]", 3]}
+    for word in ["달빛반", quote("달빛반"), "[학생1]"]:  # 접속하지 않는 결과 속의 주소는 막지 않고 가려서 준다
+        assert run("file_read", {}, {"링크": "https://example.org/" + word}) == {"링크": "https://example.org/[학생1]"}
+    del sent[-3:]
     error = run("file_read", {}, ValueError("달빛반 오류"))
     assert "[학생1]" in error and "달빛반" not in error
     safe = "https://example.org/?q=" + quote("날씨")
@@ -1814,3 +2361,719 @@ def test_거르는_확장은_연결_프로그램이_고를_모델_목록을_바�
     made.clear()
     assert catalog.build_model_state("없음", "p", "") is None and catalog.build_model_state("없음", "p", "") is None
     assert len(made) == 2  # 만들지 못한 답은 기억하지 않는다
+
+
+def test_대화가_줄어들면_다음_말에_교사의_말을_한_번_다시_전한다(monkeypatch, tmp_path):
+    import importlib.util
+    source = Path(__file__).parents[1] / "hermes" / "school-guard" / "__init__.py"
+    spec = importlib.util.spec_from_file_location("school_guard", source)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    monkeypatch.setattr(guard, "STATE", tmp_path)
+    monkeypatch.setattr(guard, "_settings", lambda: {"tools": []})
+    (tmp_path / "대화").mkdir()
+    said = tmp_path / "대화" / "a.said"
+    said.write_text("\x1e참가비는 12,000원이야.\n\x1e\x1e점심은 단체 식사로 바꿔 줘.\n\x1e참가비가 얼마였지?\n", encoding="utf-8")
+    assert guard._turn(session_id="a") is None  # 줄지 않았으면 보태지 않는다
+    guard._veil = lambda: None  # 헤르메스가 없는 자리다
+    guard._opened(session_id="a")
+    guard._shrunk(session_id="a", old_session_id="a", kind="auto")
+    told = guard._turn(session_id="a", user_message="")["context"]
+    assert "1. 참가비는 12,000원이야.\n2. 점심은 단체 식사로 바꿔 줘." in told and "얼마였지" not in told
+    assert "단체 식사로" in (tmp_path / "대화" / "a.used").read_text(encoding="utf-8")  # 보낸 내용에 남는다
+    assert guard._turn(session_id="a") is None  # 한 번만
+    guard._shrunk(session_id="a")
+    first = "참가비는 " + "가" * 400 + " 12,000원"
+    for rest in (["응 그렇게 해 줘"] * 60, ["나" * 2500] * 30, ["다" * 120] * 300):  # 짧은 말이 많으면 줄이지 않고, 넘쳐도 처음에 한 말은 남긴다
+        said.write_text("".join(f"\x1e{text}\n" for text in [first, *rest, "마지막 결정", "이번 말"]), encoding="utf-8")
+        guard._shrunk(session_id="a")
+        told = guard._turn(session_id="a")["context"]
+        assert "12,000원" in told and "마지막 결정" in told and "이번 말" not in told and len(told) < guard.RETOLD + 1000
+    said.write_text("\x1e\x1f메인이 옮긴 말: 결재선에 교감을 넣는다\n\x1e이번 말\n", encoding="utf-8")  # 메인이 시킨 말은 다시 전하되 기억의 근거로는 보지 않는다
+    guard._shrunk(session_id="a")
+    assert "1. 메인이 옮긴 말" in guard._turn(session_id="a")["context"]
+    (tmp_path.parent / "memories").mkdir(exist_ok=True)
+    assert not guard._grounded("[취향] 결재선에 교감을 넣는다", "a", "")
+    guard._shrunk(session_id="b")
+    assert guard._turn(session_id="b") is None  # 적어 둔 말이 없다
+
+
+def test_show(tmp_path):
+    """AI에게 보일 그림은 줄이고, 찍은 방향대로 세우고, 찍은 곳 같은 덧붙은 정보를 버린다."""
+    from PIL import Image
+
+    import scan
+
+    def shown(image, name, **how):
+        image.save(tmp_path / name, **how)
+        (tmp_path / "out").mkdir(exist_ok=True)
+        out = scan.show(str(tmp_path / name), str(tmp_path / "out"))
+        assert all(Path(f).stat().st_size <= 4 * 2**20 for f in out["files"])
+        return out["total"], [(Path(f).suffix, Image.open(f).copy(), Path(f).read_bytes()) for f in out["files"]]
+
+    exif = Image.Exif()
+    exif[274], exif[270] = 6, "secret-place"
+    _, [(kind, image, data)] = shown(Image.new("RGB", (3000, 1200)), "a.jpg", exif=exif)
+    assert (kind, image.size, len(image.getexif()), b"secret" in data) == (".jpg", (800, 2000), 0, False)
+    _, [(kind, image, _)] = shown(Image.new("RGBA", (300, 100), (0, 0, 0, 0)), "b.png")
+    assert (kind, image.size, image.getpixel((0, 0))) == (".png", (300, 100), (255, 255, 255))  # 투명한 곳은 검지 않고 희다
+    assert shown(Image.effect_noise((3000, 3000), 90).convert("RGB"), "c.png")[1][0][0] == ".jpg"  # 무거운 그림은 jpg로 줄인다
+    more = [Image.new("RGB", (30, 10))] * 4
+    total, pages = shown(Image.new("RGB", (30, 10)), "d.tiff", save_all=True, append_images=more)
+    assert (total, len(pages)) == (5, 3)
+    total, pages = shown(Image.new("P", (30, 10)), "e.gif", save_all=True, append_images=[Image.new("P", (30, 10), 5)])
+    assert (total, len(pages)) == (1, 1)
+    for mode, name in (("CMYK", "f.jpg"), ("L", "g.bmp"), ("1", "h.tiff"), ("LA", "i.webp")):
+        assert shown(Image.new(mode, (30, 10)), name)[1][0][1].mode == "RGB"
+
+
+def test_엑셀의_값만_고칠_때는_도구_서버를_부르지_않는다(tmp_path):
+    import subprocess
+    import sys
+    from openpyxl import Workbook, load_workbook
+    book = Workbook()
+    book.active["A1"] = 3
+    book.save(tmp_path / "표.xlsx")
+    code = "import sys, edit; edit.quick(sys.argv[1], sys.argv[2], '0!A1', 'replace', '7'); print('mcp' in sys.modules)"
+    done = subprocess.run([sys.executable, "-c", code, str(tmp_path / "표.xlsx"), str(tmp_path / "새.xlsx")], cwd=Path(__file__).parent, capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "False" and load_workbook(tmp_path / "새.xlsx").active["A1"].value == 7
+
+
+def test_다시_그릴_때는_바뀐_칸만_재고_그림은_처음부터_그린_것과_같다(tmp_path, monkeypatch):
+    def drawn(document):
+        out = io.BytesIO()
+        document.save(out)
+        return out.getvalue()
+    document = HwpxDocument.new()
+    table = document.add_table(12, 4)
+    for row in range(12):
+        for column in range(4):
+            table.set_cell_text(row, column, f"{row}줄 {column}칸 " + "지어낸 글 " * (row + column))
+    first = drawn(document)
+    table.set_cell_text(3, 2, "한 칸만 길게 고쳤습니다. " * 9)
+    second = drawn(document)
+    measured = []
+    real = spots.measure._cell_row
+    monkeypatch.setattr(spots.measure, "_cell_row", lambda *args: measured.append(1) or real(*args))
+    fresh = {}
+    for data in (first, second):
+        spots._CELLS.clear()
+        fresh[data] = spots.render(data)
+    spots._CELLS.clear()
+    assert spots.render(first) == fresh[first]
+    measured.clear()
+    assert spots.render(second) == fresh[second] != fresh[first] and len(measured) == 1
+    # 모양 목록이 바뀌면 글이 같은 칸도 다시 잰다
+    big = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(second)) as old, zipfile.ZipFile(big, "w") as new:
+        for name in old.namelist():
+            new.writestr(name, old.read(name).replace(b'height="1000"', b'height="2000"') if name == "Contents/header.xml" else old.read(name))
+    measured.clear()
+    assert spots.render(big.getvalue()) != fresh[second] and len(measured) == 48
+
+
+def test_미리보기를_그리는_동안만_글자_너비를_적어_두고_그림은_같다(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    document, real, called = HwpxDocument.new(), spots._WIDTHS[0].char_advance, []
+    for n in range(20):
+        document.add_paragraph(f"{n}. 가나다 ABC 123, 같은 글자가 여러 번 나오는 문단입니다. " * 4)
+    document.save(tmp_path / "a.hwpx")
+    data = (tmp_path / "a.hwpx").read_bytes()
+    def count(*args):
+        called.append(1)
+        return real(*args)
+    for module in spots._WIDTHS:
+        monkeypatch.setattr(module, "char_advance", count)
+    made, few = spots.render(data), len(called)
+    assert all(module.char_advance is count for module in spots._WIDTHS)
+    called.clear()
+    monkeypatch.setattr(spots, "_widths", nullcontext)
+    assert spots.render(data) == made and few * 10 < len(called)
+
+
+def test_쉼표와_단위가_붙은_수도_크기대로_줄_세운다(tmp_path):
+    import privacy
+    import tables
+    from openpyxl import Workbook, load_workbook
+    book = privacy.Book(tmp_path / "book.json")
+    def ordered(values, down=False):
+        made = Workbook()
+        for value in ["값", *values]:
+            made.active.append([value])
+        made.save(tmp_path / "표.xlsx")
+        tables.run(str(book.path), False, str(tmp_path / "표.xlsx"), {"do": "sort", "sheet": "Sheet", "header_row": 1, "columns": ["값"], "descending": down})
+        return [row[0].value for row in load_workbook(tmp_path / "표.xlsx").active.iter_rows(min_row=2)]
+    assert ordered(["15,000", "9,000", 120000, "결시", "1,000.5"], True) == [120000, "15,000", "9,000", "1,000.5", "결시"]
+    assert ordered(["15,000원", "9,000원", "120,000원"], True) == ["120,000원", "15,000원", "9,000원"]
+    assert ordered(["10반", "2반", "1반", "가"]) == ["1반", "2반", "10반", "가"]
+    assert ordered(["90.5점", "90.25점", "90.3점"]) == ["90.25점", "90.3점", "90.5점"]
+    assert ordered(["3.9(월)", "3.10(화)", "3.2(월)"]) == ["3.2(월)", "3.9(월)", "3.10(화)"]
+    assert ordered(["-5,000원", "3,000원", "0원", "-7,000원"]) == ["-7,000원", "-5,000원", "0원", "3,000원"]
+    assert ordered(["3.10.", "3.9.", "2026.3.10.", "2026.3.9."]) == ["3.9.", "3.10.", "2026.3.9.", "2026.3.10."]
+    assert ordered(["2학년 1반", "1학년 10반", "1학년 9반"]) == ["1학년 9반", "1학년 10반", "2학년 1반"]
+
+
+def test_줄_세운_끝_줄의_글과_지금_자리를_알려_합계가_섞인_것을_알게_한다(tmp_path):
+    import privacy
+    import tables
+    from openpyxl import Workbook
+    def run(rows, **more):
+        made = Workbook()
+        for row in rows:
+            made.active.append(row)
+        made.save(tmp_path / "표.xlsx")
+        return tables.run(str(privacy.Book(tmp_path / "book.json").path), False, str(tmp_path / "표.xlsx"), {"do": "sort", "sheet": "Sheet", "header_row": 1, "columns": ["점수"], "descending": True} | more)
+    rows = [["이름", "점수"], ["가온", 70], ["나래", 90], ["평균", 80]]
+    for more in ({}, {"to_sheet": "순위"}):  # 끝 줄이던 평균이 둘째 자리에 섞였다
+        told = run(rows, **more)
+        assert "2줄 '가온 | 70'부터 4줄 '평균 | 80'까지" in told and "그 끝 줄은 지금 3줄" in told
+    with pytest.raises(tables.EditError) as error:  # 어느 줄이 마지막 자료인지 앱이 정하지 않고 글을 보인다
+        run([*rows, [], ["출처: 채점표"]])
+    assert "4줄 '평균 | 80'" in str(error.value) and "6줄 '출처: 채점표'" in str(error.value)
+
+
+def test_학번이_아닌_줄이_있으면_어느_줄인지_알린다(tmp_path):
+    import privacy
+    import tables
+    from openpyxl import Workbook
+    made = Workbook()
+    for row in (["학번", "점수"], [10101, 3], [10102, 4], ["합계", 7]):
+        made.active.append(row)
+    made.save(tmp_path / "표.xlsx")
+    ask = {"do": "split", "sheet": "Sheet", "header_row": 1, "columns": ["학번"]}
+    with pytest.raises(tables.EditError, match="4줄.*last_row") as error:
+        tables.run(str(privacy.Book(tmp_path / "book.json").path), False, str(tmp_path / "표.xlsx"), ask)
+    assert "합계" not in str(error.value).split("칸이")[0]
+
+
+def test_저장된_계산값이_없는_엑셀은_계산한_값으로_읽는다(results):
+    import office
+    office.sheet_build("예산.xlsx", [office.Sheet(name="예산", header=["항목", "단가", "수량", "금액"], rows=[["버스", 350000, 2, "=B2*C2"], ["합계", None, None, "=SUM(D2:D2)"]])])
+    read = office.file_read("결과", "예산.xlsx")
+    assert "3 | 합계 |  |  | 700000" in read["text"] and "=SUM" not in read["text"] and "확인 못 한 칸" not in read
+    # 저장된 값이 계산한 값과 다르거나 계산하지 못하면 전처럼 알린다
+    from openpyxl import Workbook
+    made = Workbook()
+    made.active["A1"], made.active["B1"] = 2, "=NOSUCH(A1)"
+    made.save(results / "모름.xlsx")
+    assert office.file_read("결과", "모름.xlsx")["확인 못 한 칸"] == ["Sheet!B1"]
+
+
+def test_칸의_앞뒤_띄어쓰기는_달라도_채운다(results):
+    import office
+    document = HwpxDocument.new()
+    table = document.add_table(2, 2)
+    for at, text in {(0, 0): " 계획 ", (0, 1): "  ", (1, 0): "30명 ", (1, 1): "20명"}.items():
+        table.set_cell_text(*at, text)
+    document.save(str(results / "a.hwpx"))
+    cells = [cell.partition("] ")[::2] for row in office.hwpx_tables("a.hwpx")[0] for cell in row]
+    edits = [{"spot": spot.strip("[]"), "before": text, "after": f"새 {n}"} for n, (spot, text) in enumerate(cells)]
+    office.hwpx_edit("a.hwpx", edits)
+    assert [cell.partition("] ")[2] for row in office.hwpx_tables("a.hwpx")[0] for cell in row] == ["새 0", "새 1", "새 2", "새 3"]
+    with pytest.raises(ValueError, match="달라졌습니다"):
+        office.hwpx_edit("a.hwpx", [{**edits[0], "before": "새  0"}])
+    office.slides_build("a.pptx", "제목", "", [office.Slide(title="표", table=[["구분", "인원"], ["학생", "30명 "]])])
+    spot, text = office.slides_read("a.pptx")["2"]["표"][0][1][1].partition("] ")[::2]
+    office.slides_edit("a.pptx", [office.Change(spot=spot.strip("["), before=text, after="31명")])
+    assert office.slides_read("a.pptx")["2"]["표"][0][1][1].endswith("] 31명")
+
+
+def test_줄이_아주_많은_표는_짚은_줄부터_이어_본다(results):
+    import office
+    document = HwpxDocument.new()
+    table = document.add_table(400, 4)
+    for r in range(400):
+        for c in range(4):
+            table.set_cell_text(r, c, f"글{r}-{c} 띄어 쓴 내용")
+    document.save(str(results / "a.hwpx"))
+    with pytest.raises(ValueError, match="길어"):
+        office.hwpx_tables("a.hwpx")
+    spot, seen = next(iter(office.hwpx_spots("a.hwpx", find="글0-0"))), []
+    while True:
+        [part] = office.hwpx_tables("a.hwpx", spot)
+        assert len(json.dumps([part], ensure_ascii=False, indent=2)) < 50000 and "글0-0" in part[0][0]
+        seen += part if not seen else [row for row in part[1:] if row not in seen]
+        last = part[-1][0][1:].split("]")[0]
+        if last == spot:
+            break
+        spot = last
+    assert len(seen) == 400
+
+
+def test_AI가_잘못_부르면_우리말로_까닭을_알린다(results):
+    import asyncio
+    import office
+
+    def call(tool, **given):
+        try:
+            return str(asyncio.run(office.server.call_tool(tool, given)).content)
+        except Exception as error:  # noqa: BLE001 - AI가 읽는 글을 본다
+            return str(error)
+    assert "만들었습니다" in call("sheet_build", path="연도.xlsx", sheets=[{"name": 2026, "header": ["항목", 2025], "rows": [["x", 1]]}])
+    assert "만들었습니다" in call("slides_build", path="발표.pptx", title="제목", subtitle="", slides=[{"title": "표", "table": [["항목", "인원"], ["가", 30]]}])
+    document = HwpxDocument.new()
+    document.add_paragraph("인원 30")
+    document.save(str(results / "a.hwpx"))
+    spot = next(k for k, v in office.hwpx_spots("a.hwpx").items() if v == "인원 30")
+    assert "before" in (said := call("hwpx_edit", name="a.hwpx", edits=[{"spot": spot, "after": "31"}])) and "빠진" in said
+    for tool, given in (("hwpx_edit", {"name": "a.hwpx", "edits": [{"spot": 0.10, "before": "", "after": "새글"}]}), ("slides_edit", {"path": "발표.pptx", "changes": [{"spot": 2.10, "before": "", "after": "새글"}]})):
+        assert "따옴표" in call(tool, **given)  # 0.10이 0.1이 되면 다른 자리를 고친다
+    assert "고쳤습니다" in call("hwpx_edit", name="a.hwpx", edits=[{"spot": spot, "before": "인원 30", "after": 31}])
+    assert "제어 문자" in call("sheet_build", path="글.xlsx", sheets=[{"name": "a", "header": ["항목"], "rows": [["가\x0b나"]]}])
+    (results.parent / "학사일정.json").write_text(json.dumps({"school": "가상고", "at": "2026-12-24", "events": []}), encoding="utf-8")
+    assert "2026-05-13처럼" in call("school_calendar", start="2026-5-1", end="2026-05-31")
+
+
+def test_엔진을_켜며_메신저_확장을_찾지_않는다(monkeypatch):
+    import importlib.util
+    import sys
+    import types
+    spec = importlib.util.spec_from_file_location("school_guard", Path(__file__).parents[1] / "hermes" / "school-guard" / "__init__.py")
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    monkeypatch.setitem(sys.modules, "gateway", None)
+    guard._bare()  # 헤르메스에 그 자리가 없으면 조용히 넘어간다
+    gateway, watch, cli, catalog = (types.ModuleType(name) for name in ("gateway", "gateway.run_platform_reconcile", "hermes_cli", "hermes_cli.catalog_platforms"))
+    watch.GatewayPlatformReconcileMixin = type("Mixin", (), {"_plugin_platform_unknown_to_boot_config": lambda self: True})
+    catalog.recover_in = lambda home, *, report: ["메신저"]
+    gateway.run_platform_reconcile, cli.catalog_platforms = watch, catalog
+    for module in (gateway, watch, cli, catalog):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    guard._bare()
+    assert catalog.recover_in(Path("."), report=print) == []
+    assert watch.GatewayPlatformReconcileMixin()._plugin_platform_unknown_to_boot_config() is False
+
+
+def test_미리_여는_대화가_다_열린_뒤에_부품을_읽고_메모리를_정리한다(monkeypatch):
+    import gc
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("school_guard", Path(__file__).parents[1] / "hermes" / "school-guard" / "__init__.py")
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    now, opens = [0.0], []
+    monkeypatch.setattr(guard.time, "monotonic", lambda: now[0])
+
+    def sleep(seconds):
+        now[0] += seconds
+        while opens and opens[0] <= now[0]:
+            opens.pop(0)
+            guard._opened("")
+    monkeypatch.setattr(guard.time, "sleep", sleep)
+    for given, low, high in (([5, 8], 9.4, 10), ([5], 11, 11.6), ([], 60, 60.6)):  # 메인 대화와 다음 일의 대화 / 메인만 / 끝내 열리지 않음
+        now[0], opens[:] = 0.0, given
+        guard.OPENED.clear()
+        guard._settled()
+        assert low < now[0] < high
+
+    # 엔진으로 켜지면 정리를 쉬고, 다 읽은 뒤에는 반드시 다시 한다
+    seen, ready = [], guard.threading.Event()
+    monkeypatch.setattr(guard, "_settled", lambda: (seen.append(gc.isenabled()), ready.wait(10)))
+    for name in ("_quiet", "_patient", "_swift", "_bare", "_literal", "_watch", "_behind"):
+        monkeypatch.setattr(guard, name, lambda: None)
+    monkeypatch.setattr(guard.sys, "argv", ["hermes", "gateway", "run"])
+    monkeypatch.setitem(guard.sys.modules, "openai", None)
+    try:
+        guard.register(type("Context", (), {"__getattr__": lambda self, name: lambda *a, **k: None})())
+        assert not gc.isenabled()
+        ready.set()
+        next(t for t in guard.threading.enumerate() if t.name == "school-guard-ahead").join(10)
+        assert seen == [False] and gc.isenabled()
+    finally:
+        gc.unfreeze()
+        gc.enable()
+
+
+def test_open_reads_sheet_once(tmp_path, monkeypatch):
+    """엑셀을 열 때 한 번 읽은 것으로 그림, 자리, 세특을 함께 만들고 따로 읽은 것과 같다."""
+    import cli
+    import openpyxl
+    import setuk
+    import sheets
+    book = openpyxl.Workbook()
+    sheet = book.active
+    for row in (["학번", "이름", "세특", "근거 수준", "근거", "검토할 점"], [10101, "가상", "지어낸 글", "상", "관찰", "=1+2"]):
+        sheet.append(row)
+    sheet.merge_cells("A4:C5")
+    book.create_sheet("빈 시트")
+    book.save(tmp_path / "a.xlsx")
+    data, reads, load = (tmp_path / "a.xlsx").read_bytes(), [], sheets.load_workbook
+    apart = {"html": sheets.render(data), "spots": sheets.read(data), "setuk": setuk.check(data), "grade": None}
+    monkeypatch.setattr(sheets, "load_workbook", lambda *a, **k: reads.append(1) or load(*a, **k))
+    monkeypatch.setattr(setuk, "load_workbook", sheets.load_workbook)
+    assert cli.answer({"do": "open", "path": str(tmp_path / "a.xlsx")}) == apart and len(reads) == 1
+    assert 'colspan="3"' in apart["html"] and apart["setuk"]["rows"]
+
+
+def test_워드_표의_합친_칸에_덮인_자리를_채워_아랫줄이_밀리지_않는다(tmp_path):
+    import word
+    cell = lambda text, props="": f"<w:tc><w:tcPr>{props}</w:tcPr>{text if text.startswith('<') else f'<w:p><w:r><w:t>{text}</w:t></w:r></w:p>'}</w:tc>"
+    table = lambda *rows: "<w:tbl>" + "".join(f"<w:tr>{''.join(row)}</w:tr>" for row in rows) + "</w:tbl>"
+    top, under, wide = '<w:vMerge w:val="restart"/>', "<w:vMerge/>", '<w:gridSpan w:val="2"/>'
+    inner = table([cell("<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>안</w:t></w:r><w:r><w:t>쪽</w:t></w:r></w:p>"), cell("30")]) + "<w:p/>"
+    body = table([cell("구분", top), cell("1학기", wide), cell("비고", top)], [cell("", under), cell("계획"), cell("실적"), cell("", under)], [cell("1학년"), cell(""), cell("28"), cell(inner)])
+    with zipfile.ZipFile(tmp_path / "a.docx", "w") as file:
+        file.writestr("word/document.xml", f'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>')
+        file.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in word.read(str(tmp_path / "a.docx")).splitlines() if "---" not in line]
+    assert rows == [["구분", "1학기", "←", "비고"], ["↑", "계획", "실적", "↑"], ["1학년", "", "28", "안쪽, 30"]]
+
+
+def test_한글과_파워포인트를_읽으면_표의_빈칸과_합친_칸의_자리가_남는다(results):
+    import office
+    from pptx import Presentation
+    from pptx.util import Inches
+    rows = [["이름", "희망", ""], ["", "1희망", "2희망"], ["학생가", "", "영어"]]
+    document = HwpxDocument.new()
+    document.add_paragraph("신청 명단")
+    box = document.add_table(1, 1)
+    box.cell(0, 0).text = "상자 글"
+    table = document.add_table(3, 3)
+    for r, row in enumerate(rows):
+        for c, text in enumerate(row):
+            table.cell(r, c).text = text
+    table.merge_cells(0, 0, 1, 0)
+    table.merge_cells(0, 1, 0, 2)
+    document.add_paragraph("뒤 문단")
+    document.save(str(results / "a.hwpx"))
+    shown = "이름 | 희망 | ←\n↑ | 1희망 | 2희망\n학생가 |  | 영어"
+    assert office.file_read("결과", "a.hwpx")["text"] == f"신청 명단\n상자 글\n{shown}\n뒤 문단"
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[5])
+    slide.shapes.title.text = "신청 명단"
+    table = slide.shapes.add_table(3, 3, 0, 0, Inches(5), Inches(2)).table
+    for r, row in enumerate(rows):
+        for c, text in enumerate(row):
+            table.cell(r, c).text = text
+    table.cell(0, 0).merge(table.cell(1, 0))
+    table.cell(0, 1).merge(table.cell(0, 2))
+    deck.save(str(results / "a.pptx"))
+    assert office.file_read("결과", "a.pptx")["text"].startswith(f"신청 명단\n{shown}")
+
+
+def test_표_칸의_글이_자리_표시와_닮아도_읽을_때_빠지지_않는다(results):
+    import office
+    from pptx import Presentation
+    from pptx.util import Inches
+    rows = [["영역", "감점"], ["논술", "[0.1] 간격"], ["발표", "[1.5]"]]
+    document = HwpxDocument.new()
+    document.add_paragraph("앞 문단")
+    table = document.add_table(3, 2)
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[5])
+    slide.shapes.title.text = "첫 줄\v둘째 줄"
+    grid = slide.shapes.add_table(3, 2, 0, 0, Inches(5), Inches(2)).table
+    for r, row in enumerate(rows):
+        for c, text in enumerate(row):
+            table.cell(r, c).text = grid.cell(r, c).text = text
+    document.save(str(results / "a.hwpx"))
+    deck.save(results / "a.pptx")
+    shown = "영역 | 감점\n논술 | [0.1] 간격\n발표 | [1.5]"
+    assert office.file_read("결과", "a.hwpx")["text"] == f"앞 문단\n{shown}"
+    text = office.file_read("결과", "a.pptx")["text"]
+    assert text.startswith(f"첫 줄\n둘째 줄\n{shown}") and text.count("둘째 줄") == 1  # 줄바꿈이 든 글을 붙여서 한 번 더 주지 않는다
+
+
+def test_파워포인트의_문단_안_줄바꿈을_읽고_그대로_둔_채_고친다(tmp_path):
+    import slides
+    from pptx import Presentation
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    slide.shapes.title.text = "담임교사\v김민준"
+    box = slide.placeholders[1].text_frame
+    for n, text in enumerate(("참가비 ", "30,000", "원", None, "현금만", None)):
+        if text is None:
+            box.paragraphs[0].add_line_break()
+        else:
+            run = box.paragraphs[0].add_run()
+            run.text, run.font.bold = text, n == 1
+    deck.save(tmp_path / "a.pptx")
+    data = (tmp_path / "a.pptx").read_bytes()
+    read = slides.read(data)
+    assert list(read.values()) == ["담임교사\n김민준", "참가비 30,000원\n현금만\n"]
+    change = lambda after: slides.change(data, [{"spot": "1.1", "before": read["1.1"], "after": after}])
+    made = change("참가비 35,000원\n카드 가능\n")
+    assert slides.read(made)["1.1"] == "참가비 35,000원\n카드 가능\n"
+    runs = Presentation(io.BytesIO(made)).slides[0].placeholders[1].text_frame.paragraphs[0].runs
+    assert [(r.text, r.font.bold) for r in runs] == [("참가비 ", False), ("35,000", True), ("원", False), ("카드 가능", False)]
+    for wrong in ("참가비 35,000원, 카드 가능", "참가비\n30,000원\n현금만\n끝"):
+        with pytest.raises(edit.EditError, match="줄바꿈 2개를 그대로"):
+            change(wrong)
+    with pytest.raises(edit.EditError, match="빈 줄"):
+        change("참가비 30,000원\n현금만\n끝")
+    # 교사가 화면에서 고칠 때는 자리 번호와 개수 대신 할 일을 알린다
+    with pytest.raises(edit.EditError, match="^줄은 파워포인트에서 나누거나 합쳐 주세요.$"):
+        edit.apply(tmp_path / "a.pptx", tmp_path / "b.pptx", [{"spot": "1.0", "before": "담임교사\n김민준", "after": "담임교사"}])
+
+
+def test_머리글이_두_줄인_표도_줄을_세우고_학번을_나눈다(tmp_path):
+    import tables
+    from openpyxl import Workbook, load_workbook
+    book = Workbook()
+    sheet = book.active
+    for row in (["성적"], ["학번", "이름", "중간", None, "합계"], [None, None, "지필", "수행", None], [10203, "나래", 20, 30, 50], [10101, "가온", 25, 21, 46], ["소계", None, 45, 51, 96]):
+        sheet.append(row)
+    for area in ("A1:E1", "A2:A3", "B2:B3", "C2:D2", "E2:E3"):
+        sheet.merge_cells(area)
+    sheet["G4"] = "옆 표"
+    book.save(tmp_path / "표.xlsx")
+    run = lambda do="sort", **ask: tables.run(str(tmp_path / "book.json"), False, str(tmp_path / "표.xlsx"), {"do": do, "sheet": "Sheet", "header_row": 2, "last_row": 5} | ask)
+    head = ["학번", "이름", "중간 지필", "중간 수행", "합계"]
+    for row, by, first in ((2, "학번", 10101), (3, "중간 지필", 10203)):  # 어느 머리 줄을 적어도 같다
+        run(header_row=row, columns=[by], to_sheet=by)
+        made = [[cell.value for cell in line] for line in load_workbook(tmp_path / "표.xlsx")[by]]
+        assert made[0] == head and made[1][0] == first and len(made) == 3
+    with pytest.raises(tables.EditError, match="중간 지필, 중간 수행"):
+        run(columns=["지필"])
+    run("split", columns=["학번"], digits=[])
+    sheet = load_workbook(tmp_path / "표.xlsx")["Sheet"]
+    assert [sheet[ref].value for ref in ("H3", "I3", "H4", "I4")] == ["학년", "반", 1, 2]
+
+
+def test_둘째_머리_줄을_합치지_않고_비워_둔_표도_그_줄을_학생과_섞지_않는다(tmp_path):
+    import tables
+    from openpyxl import Workbook, load_workbook
+    book = Workbook()
+    for row in (["번호", "이름", "중간", None], [None, None, "지필", "수행"], [1, "다온", 80, 20], [2, "가온", 90, 18]):
+        book.active.append(row)
+    book.active.merge_cells("C1:D1")
+    book.save(tmp_path / "표.xlsx")
+    for more in ({"last_row": 4}, {}):
+        told = tables.run(str(tmp_path / "book.json"), False, str(tmp_path / "표.xlsx"), {"do": "sort", "sheet": "Sheet", "header_row": 1, "columns": ["이름"], **more})
+        assert "3~4줄(2줄)" in told
+        assert [row[1].value for row in load_workbook(tmp_path / "표.xlsx").active] == ["이름", None, "가온", "다온"]
+
+
+def test_점수가_빈_첫_학생을_둘째_머리_줄로_보지_않는다(tmp_path):
+    import tables
+    from openpyxl import Workbook, load_workbook
+    book = Workbook()
+    for row in (["번호", "이름", "점수", "비고", None], [1, "다온", None, "결시", "진단서"], [2, "가온", 90, None, None], [3, "나온", 70, None, None]):
+        book.active.append(row)
+    book.active.merge_cells("D1:E1")
+    book.save(tmp_path / "표.xlsx")
+    tables.run(str(tmp_path / "book.json"), False, str(tmp_path / "표.xlsx"), {"do": "sort", "sheet": "Sheet", "header_row": 1, "columns": ["점수"], "last_row": 4})
+    assert [row[1].value for row in load_workbook(tmp_path / "표.xlsx").active] == ["이름", "나온", "가온", "다온"]
+
+
+def test_종이에_붙여_놓은_상자가_있어도_두_단_시험지를_두_단으로_그린다():
+    from hwpx import HwpxDocument
+    document = HwpxDocument.new()
+    document.add_paragraph("지필평가")
+    document.page.set_columns(2, same_gap=2000, paragraph=document.add_paragraph(""))
+    for n in range(1, 6):
+        document.add_paragraph(f"{n}. 물음")
+    box = document.add_table(1, 1, width=18000, height=3000)
+    box.cell(0, 0).text = "끝까지 풀었으면 다시 확인하십시오."
+    box.element.set("textWrap", "TOP_AND_BOTTOM")
+    for key, value in {"treatAsChar": "0", "vertRelTo": "PAPER", "horzRelTo": "PAPER", "vertAlign": "BOTTOM", "horzAlign": "RIGHT", "vertOffset": "5000", "horzOffset": "8000"}.items():
+        next(node for node in box.element if node.tag.endswith("}pos")).set(key, value)
+    document.sections[0].mark_dirty()
+    out = io.BytesIO()
+    document.save(out)
+    made = spots.render(out.getvalue())
+    assert 'data-text-start' in made and "끝까지" in made  # 줄마다 자리를 셈해 그린 미리보기
+
+
+@pytest.mark.parametrize("columns", [1, 2])
+def test_종이에_붙여_놓은_상자를_글과_겹쳐_그리지_않는다(columns):
+    from copy import deepcopy
+    from hwpx import HwpxDocument
+    document = HwpxDocument.new()
+    if columns > 1:
+        document.page.set_columns(2, same_gap=2000, paragraph=document.add_paragraph(""))
+    for n in range(1, 60):
+        document.add_paragraph(f"{n}. 물음을 읽고 답하시오.")
+    box = document.add_table(1, 1, width=30000, height=9000).element
+    box.set("textWrap", "SQUARE")
+    pos = next(node for node in box if node.tag.endswith("}pos"))
+    for key, value in {"treatAsChar": "0", "vertRelTo": "PAPER", "horzRelTo": "PAPER", "vertAlign": "TOP", "horzAlign": "LEFT", "vertOffset": "12000", "horzOffset": "8000"}.items():
+        pos.set(key, value)
+    if columns == 1:  # 엔진이 한 단에서 셈하지 못하는 꼴
+        for n, offset in enumerate(("18000", "40000")):
+            twin = deepcopy(box)
+            twin.set("id", str(90 + n))
+            next(node for node in twin if node.tag.endswith("}pos")).set("vertOffset", offset)
+            box.addnext(twin)
+    document.sections[0].mark_dirty()
+    out = io.BytesIO()
+    document.save(out)
+    from hwpx.layout.pages import estimate_layout
+    assert estimate_layout(out.getvalue()).estimate.pages is None
+    assert 'data-text-start' not in spots.render(out.getvalue())
+
+
+def test_못_하는_까닭과_되는_길을_바르게_알린다(tmp_path, monkeypatch):
+    import office
+    monkeypatch.setenv("SCHOOL_WORK_DIR", str(tmp_path))
+    for name in ("자료", "양식", "결과"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "자료" / "신청서.docx").write_bytes(b"x")
+    (tmp_path / "시간표.json").write_text('{"weeks": [], "at": ""}', encoding="utf-8")
+    with pytest.raises(ValueError, match="code_run"):
+        office.form_copy("자료/신청서.docx", "신청서.docx")
+    with pytest.raises(ValueError, match="없는 양식"):
+        office.form_copy("자료/없음.docx", "없음.docx")
+    for ask in (lambda: office.timetable_read("12월 16일"), lambda: office.timetable_swap("2026.12.16")):
+        with pytest.raises(ValueError, match="2026-05-13처럼"):
+            ask()
+
+
+def test_글로_준_금액도_합계에_들고_숫자_칸에_글이_들어가면_알린다(results):
+    import office
+    rows = [["간식", "35,000"], ["버스", "20,000원"], ["미정", "협의"], ["합계", "=SUM(B2:B4)"]]
+    office.sheet_build("예산.xlsx", [office.Sheet(name="예산", header=["항목", "금액"], rows=rows, money=["금액"])])
+    read = office.sheet_read("예산.xlsx")["예산"]
+    assert (read["B2"], read["B3"], read["B4"], read["계산값"]) == (35000, 20000, "협의", {"B5": 55000})
+    assert "숫자이던 B2에는 글이" in office.sheet_edit("예산.xlsx", "예산", {"B2": "3만원쯤", "B3": "30,000", "B4": "미정"})
+
+
+def test_표시_형식으로_붙인_앞의_0을_보이는_대로_읽는다(results):
+    import office
+    from openpyxl import Workbook
+    book = Workbook()
+    for c, (value, style) in enumerate(((103, "00000"), (1012345678, "000\\-0000\\-0000"), (123456, "00000"), (3.7, "00"), (5, "0"), (7, "General")), 1):
+        book.active.cell(1, c, value).number_format = style
+    book.save(results / "번호.xlsx")
+    assert office.file_read("결과", "번호.xlsx")["text"].splitlines()[2] == "1 | 00103 | 010-1234-5678 | 123456 | 3.7 | 5 | 7"
+    assert list(office.sheet_read("번호.xlsx")["Sheet"].values()) == ["00103", "010-1234-5678", "123456", 3.7, 5, 7]
+
+
+def test_시트가_많은_엑셀은_시트마다_줄을_줄여_한_번에_받을_길이로_준다(results):
+    import office
+    from openpyxl import Workbook
+    book = Workbook()
+    book.remove(book.active)
+    for room in range(1, 9):
+        sheet = book.create_sheet(f"{room}반")
+        for r in range(30):
+            sheet.append([f"{room}반 {r}번 {c}과목" for c in range(16)])
+    book.save(results / "학년.xlsx")
+    size = lambda found: len(json.dumps(found, ensure_ascii=False, indent=2))
+    read = office.sheet_read("학년.xlsx")
+    assert size(read) <= office.PAGE and all("A1" in sheet and "A30" in sheet and "줄 수" in sheet for sheet in read.values()) and len(read) == 8
+    part = office.sheet_read("학년.xlsx", first_row=11, last_row=13)
+    assert size(part) <= office.PAGE and all({"A11", "A12", "A13"} <= sheet.keys() and "A10" not in sheet for sheet in part.values())
+
+
+def test_가려진_전화번호_열은_실제_번호가_한_줄에_들어갈_만큼_넓다(tmp_path, monkeypatch):
+    import office
+    from openpyxl import load_workbook
+    (tmp_path / "결과").mkdir()
+    monkeypatch.setenv("SCHOOL_WORK_DIR", str(tmp_path))
+    office.sheet_build("연락처.xlsx", [office.Sheet(name="s", header=["번호", "전화"], rows=[[1, "[전화1]"], [2, "[전화2]"]])])
+    sheet = load_workbook(tmp_path / "결과" / "연락처.xlsx").active
+    assert sheet.column_dimensions["B"].width >= 17 and sheet.column_dimensions["A"].width == 13
+
+
+def test_미리보기의_수식은_개발자_안내가_아니라_수식으로_보인다(tmp_path):
+    document = HwpxDocument.new()
+    document.shapes.add_equation("x = {-b +- sqrt {b^2 -4ac}} over {2a}")
+    document.save(str(tmp_path / "수식.hwpx"))
+    made = spots.render((tmp_path / "수식.hwpx").read_bytes())
+    assert "<mfrac>" in made and "<msqrt>" in made and "MathML" not in re.sub(r"<[^>]*>", "", made)
+
+
+def _with_fields(path: Path) -> Path:
+    """신청서 표에 누름틀 셋과, 한 문단의 가운데에 누름틀 하나."""
+    document = HwpxDocument.new()
+    table = document.add_table(3, 2)
+    for row, name in enumerate(("장소", "기간", "이름")):
+        table.cell(row, 0).set_text(name)
+        document.fields.add(name, prompt=f"{name}을 입력", paragraph=table.cell(row, 1).paragraphs[0])
+    line = document.add_paragraph("보호자: ")
+    document.fields.add("보호자", prompt="성명", paragraph=line)
+    line.add_run(" (인)")
+    document.save(str(path))
+    return path
+
+
+def _filled_fields(path: Path) -> dict:
+    """누름틀마다 (글, 채운 것으로 적혔는가, 글이 안내문 모양인가)."""
+    document = HwpxDocument.open(str(path))
+    return {f.name: (f.value, f.filled, any(run.color == "#FF0000" for run in f.paragraph.runs if run.text and run.text in f.value)) for f in document.fields.all}
+
+
+def test_누름틀에_글을_넣으면_한글이_인쇄하는_채운_글로_적고_안내문의_모양을_없앤다(tmp_path):
+    form = _with_fields(tmp_path / "1.hwpx")
+    assert _filled_fields(form)["장소"] == ("장소을 입력", False, True)
+    edit.apply(form, tmp_path / "2.hwpx", [{"spot": find(form, "장소을 입력"), "before": "장소을 입력", "after": "경주 일대"},
+                                           {"spot": find(form, "보호자: 성명 (인)"), "before": "보호자: 성명 (인)", "after": "보호자: 가나다 (인)"}])
+    made = _filled_fields(tmp_path / "2.hwpx")
+    assert made == {"장소": ("경주 일대", True, False), "기간": ("기간을 입력", False, True), "이름": ("이름을 입력", False, True), "보호자": ("가나다", True, False)}
+    edit.quick(tmp_path / "2.hwpx", tmp_path / "3.hwpx", find(form, "기간을 입력"), "replace", "5월 14일")
+    assert _filled_fields(tmp_path / "3.hwpx") == made | {"기간": ("5월 14일", True, False)}
+    edit.apply(tmp_path / "3.hwpx", tmp_path / "4.hwpx", [{"spot": find(form, "장소을 입력"), "before": "경주 일대", "after": "장소을 입력", "undo": True}])
+    assert _filled_fields(tmp_path / "4.hwpx")["장소"][:2] == ("장소을 입력", False)
+
+
+def test_안내문과_둘레의_글이_같아도_새_글을_누름틀_안에_넣는다(tmp_path):
+    form, document = tmp_path / "1.hwpx", HwpxDocument.new()
+    line = document.add_paragraph("")
+    for name, prompt in (("월", "월"), ("일", "일"), ("교시", "교시")):  # 학교에서 쓰는 시험 원안지의 꼴
+        document.fields.add(name, prompt=prompt, paragraph=line)
+        line.add_run(prompt + " ")
+    document.save(str(form))
+    spot, before = find(form, "월월 일일 교시교시 "), "월월 일일 교시교시 "
+    edit.apply(form, tmp_path / "2.hwpx", [{"spot": spot, "before": before, "after": "월월 일일 3교시 "}])
+    assert [v[:2] for v in _filled_fields(tmp_path / "2.hwpx").values()] == [("월", False), ("일", False), ("3", True)]
+    edit.apply(tmp_path / "2.hwpx", tmp_path / "3.hwpx", [{"spot": spot, "before": "월월 일일 3교시 ", "after": before, "undo": True}])
+    assert [v[:2] for v in _filled_fields(tmp_path / "3.hwpx").values()] == [("월", False), ("일", False), ("교시", False)]
+
+
+def test_채운_누름틀을_고칠_때_안에_든_굵은_글씨를_지킨다(tmp_path):
+    form, document = tmp_path / "1.hwpx", HwpxDocument.new()
+    line = document.add_paragraph("")
+    document.fields.add("소감", prompt="가나", paragraph=line)
+    line.add_run("다라", char_pr_id_ref="3")  # 누름틀 안에 다른 글자 모양으로 이어 적은 글
+    line.element.append(next(line.element.iter("{*}fieldEnd")).getparent().getparent())
+    next(line.element.iter("{*}fieldBegin")).set("dirty", "1")
+    document.save(str(form))
+    edit.apply(form, tmp_path / "2.hwpx", [{"spot": find(form, "가나다라"), "before": "가나다라", "after": "가나다마"}])
+    runs = [(run.get("charPrIDRef"), run.findtext("{*}t")) for run in HwpxDocument.open(str(tmp_path / "2.hwpx")).sections[0].element.iter("{*}run")]
+    assert ("3", "다마") in runs, runs
+
+
+def _tracked(path: Path, line: str) -> Path:
+    """[지운 글]과 {넣은 글}이 든 문단 하나를 변경 추적으로 적은 문서."""
+    document, out = HwpxDocument.new(), io.BytesIO()
+    document.add_paragraph("자리")
+    document.save(out)
+    for mark, name in (("[", "deleteBegin"), ("]", "deleteEnd"), ("{", "insertBegin"), ("}", "insertEnd")):
+        line = line.replace(mark, f'<hp:{name} Id="1" TcId="1"/>')
+    with zipfile.ZipFile(io.BytesIO(out.getvalue())) as old, zipfile.ZipFile(path, "w") as new:
+        for item in old.infolist():
+            data = old.read(item)
+            new.writestr(item, data.replace("자리".encode(), line.encode()) if item.filename == "Contents/section0.xml" else data)
+    return path
+
+
+def test_변경_추적에서_지운_글의_자리에는_새_글을_넣지_않는다(tmp_path):
+    import spots
+    now = lambda path: next(text for text in spots.revised(path.read_bytes())[0].values() if text)
+    plan = _tracked(tmp_path / "1.hwpx", "참가 [120명]{115명}이다")
+    spot = find(plan, "참가 120명115명이다")
+    with pytest.raises(edit.EditError, match="지운 글 '120명'이 남아"):
+        edit.apply(plan, tmp_path / "2.hwpx", [{"spot": spot, "before": "참가 120명115명이다", "after": "참가 110명이다"}])
+    with pytest.raises(edit.EditError, match="지운 글 '120명'이 남아"):
+        edit.quick(plan, tmp_path / "2.hwpx", spot, "replace", "참가 110명이다")
+    assert not (tmp_path / "2.hwpx").exists()
+    edit.quick(plan, tmp_path / "2.hwpx", spot, "replace", "참가 120명110명이다")
+    assert now(tmp_path / "2.hwpx") == "참가 110명이다"
+    only = _tracked(tmp_path / "3.hwpx", "[120명]")
+    edit.quick(only, tmp_path / "4.hwpx", find(only, "120명"), "replace", "120명110명")
+    assert now(tmp_path / "4.hwpx") == "110명"
+
+
+def test_머리글이_두_줄인_명렬표의_숫자로_적힌_전화도_가리고_되돌린다(tmp_path):
+    import privacy
+    from openpyxl import Workbook, load_workbook
+    book, source, table = Workbook(), tmp_path / "명렬표.xlsx", str(tmp_path / "표.json")
+    for row in (["학번", "성명", "연락처", None, "적립금"], [None, None, "학생", "보호자"], [20317, "김가온", 1011112220, 1022223330, 1050000000], [20318, "이나래", 1011112221, 1022223331, 1]):
+        book.active.append(row)
+    for area in ("C1:D1", "A1:A2", "B1:B2"):
+        book.active.merge_cells(area)
+    book.save(source)
+    made = tmp_path / "ai" / privacy.send(table, True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "ai")}])["files"][0]["name"]
+    assert not any(str(cell.value).startswith("10") for row in load_workbook(made).active for cell in row[:4]) and load_workbook(made).active["E3"].value == 1050000000  # 다른 열의 금액은 그대로 둔다
+    privacy.receive(table, {}, [{"path": str(made), "target": str(tmp_path / "복원.xlsx")}])
+    assert [[cell.value for cell in row] for row in load_workbook(tmp_path / "복원.xlsx").active] == [[cell.value for cell in row] for row in load_workbook(source).active]

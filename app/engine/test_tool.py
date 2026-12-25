@@ -1,4 +1,7 @@
 """화면 도구에 건네는 자료와 틀. 가상 자료만 쓴다."""
+import json
+from pathlib import Path
+
 import pytest
 from openpyxl import Workbook
 
@@ -56,3 +59,72 @@ def test_색상과_좌표와_일반_숫자는_개인정보로_보지_않는다()
             '<svg viewBox="0 0 1024 1024"><path d="M0.01012345678 0 L123 456"/></svg>'
             '<script>const id = 202701000001234;</script>')
     assert body in tool.build("보기", body, "예산 12345678901원, 2027-05-14", [])
+
+
+def test_인터넷은_보호를_끈_일에서_쓴다고_적은_도구만_쓴다():
+    body = '<script src="https://cdn.example/a.js"></script>'
+    with pytest.raises(ValueError, match="internet=true로"):
+        tool.build("지도", body, "", [], may=True)
+    with pytest.raises(ValueError, match="인터넷에 나가지 못"):
+        tool.build("지도", body, "", [], internet=True)  # 보호를 켠 일
+    made = tool.build("지도", body, "", [], internet=True, may=True)
+    assert tool.meta_of(made)["internet"] is True and "Content-Security-Policy" not in made
+    assert "internet" not in tool.meta_of(tool.build("표", "<p>가</p>", "", [], internet=True))
+    assert "Content-Security-Policy" in tool.build("표", "<p>가</p>", "", [], may=True)
+
+
+@pytest.mark.parametrize("bad", [
+    '<script src="http://cdn.example/a.js"></script>', "<img src=http://a.example/x.png>", "<a href='file:///C:/Users/kim/a.html'>가</a>",
+    "<script>fetch('http://api.example/v1')</script>", "<script>const at = `HTTP://api.example/v1`; fetch(at)</script>", '<script>new WebSocket("ws://a.example")</script>',
+    "<style>@import url(http://a.example/a.css)</style>",
+])
+def test_인터넷을_쓰는_도구의_https가_아닌_주소는_거절한다(bad):
+    with pytest.raises(ValueError, match="https 주소로 쓰세요"):
+        tool.build("지도", bad, "", [], internet=True, may=True)
+
+
+def test_SVG의_이름공간과_글_속_주소와_https는_거절하지_않는다():
+    body = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink=\'http://www.w3.org/1999/xlink\' xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"></svg><p>옛 주소는 http://a.example 입니다</p>'
+            "<script src=\"https://cdn.example/a.js\"></script><script>document.createElementNS('http://www.w3.org/2000/svg', 'g'); const ok = u => u.startsWith('http://'); new WebSocket('wss://a.example')</script>")
+    assert body in tool.build("지도", body, "", [], internet=True, may=True)
+
+
+def test_office_reads_libraries_ahead_and_answers_a_call_that_comes_first(tmp_path):
+    """도구로 켜면 문서 라이브러리를 뒤에서 읽는다. 다 읽기 전에 온 부름도 그대로 답한다."""
+    import os
+    import subprocess
+    import sys
+    from openpyxl import Workbook
+    (tmp_path / "자료").mkdir()
+    book = Workbook()
+    book.active.append(["구분", "인원"])
+    book.save(tmp_path / "자료/표.xlsx")
+    asks = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}},
+            {"method": "notifications/initialized"},
+            {"id": 2, "method": "tools/call", "params": {"name": "file_read", "arguments": {"folder": "자료", "name": "표.xlsx"}}}]
+    program = subprocess.Popen([sys.executable, "-X", "utf8", str(Path(__file__).with_name("office.py"))], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, encoding="utf-8", env={**os.environ, "SCHOOL_WORK_DIR": str(tmp_path)})
+    try:
+        for ask in asks:
+            program.stdin.write(json.dumps({"jsonrpc": "2.0", **ask}) + "\n")
+        program.stdin.flush()
+        answer = next(got for line in program.stdout if (got := json.loads(line)).get("id") == 2)
+    finally:
+        program.stdin.close()
+        program.wait(30)
+    assert not answer["result"]["isError"] and "구분 | 인원" in answer["result"]["content"][0]["text"]
+
+
+def test_없는_시트를_이으면_만들_때와_읽을_때_모두_알린다(tmp_path, monkeypatch):
+    import office
+    monkeypatch.setenv("SCHOOL_WORK_DIR", str(tmp_path))
+    (tmp_path / "결과").mkdir()
+    book = Workbook()
+    book.active.title = "상담"
+    book.save(tmp_path / "결과" / "상담.xlsx")
+    build = lambda sheet: office.tool_build("보기", "<p>가</p>", "상담을 본다", [office.Use(file="결과/상담.xlsx", sheet=sheet)])
+    with pytest.raises(ValueError, match="있는 시트: 상담"):
+        build("없는 시트")
+    assert not (tmp_path / "결과" / "보기.html").exists() and "상담.xlsx" in build("상담")
+    with pytest.raises(edit.EditError, match="있는 시트: 상담"):
+        tool.rows(str(tmp_path / "결과" / "상담.xlsx"), "없는 시트")

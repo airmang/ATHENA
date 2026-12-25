@@ -1,7 +1,7 @@
 """큰 모델을 이름 찾기 선생으로 학습한다(B/I/O 3표지). GPU.
 
 python 선생.py <바탕 모델 이름 또는 폴더> <학교 jsonl> <일반 jsonl 또는 -> <나갈 폴더> --held 검증틀.txt [--lr 2e-5] [--epochs 4] [--batch 32]
-나가는 것: 가중치, tokenizer.json, model_fp32.onnx, model.onnx(INT8). onnx는 앱의 ner.py가 그대로 읽게 59표지 꼴(0=O, 31=B, 32=I)로 낸다.
+나가는 것: 가중치, tokenizer.json, model_fp32.onnx, model.onnx(INT8). onnx는 앱의 ner.py가 읽는 59표지 꼴(0=O, 31=B, 32=I)로 낸다.
 """
 import argparse
 import json

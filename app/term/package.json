@@ -1,0 +1,9 @@
+{
+  "name": "school-agent-term",
+  "version": "0.1.0",
+  "private": true,
+  "description": "대화 옆 터미널이 쓰는 node-pty. 윈도용으로 미리 만든 파일이 꾸러미에 들어 있어 설치 스크립트는 돌리지 않는다",
+  "dependencies": {
+    "node-pty": "1.1.0"
+  }
+}

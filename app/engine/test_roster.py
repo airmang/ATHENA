@@ -1,7 +1,13 @@
 """등록한 학생 명단: 읽기, 보낼 때 가리기, 보통 낱말과 같은 이름."""
 import json
+import os
 import random
 import re
+import subprocess
+import sys
+from pathlib import Path
+from unicodedata import normalize
+from urllib.parse import quote
 
 import pytest
 from hwpx import HwpxDocument
@@ -117,7 +123,7 @@ def test_명단을_늘리면_수식이나_범위가_어긋나는_파일은_저�
         book.create_sheet("집계").add_chart(chart, "A1")
     book.save(source)
     before = source.read_bytes()
-    with pytest.raises(EditError, match="수식|범위|차트"):
+    with pytest.raises(EditError, match="수식을 뺀 빈틀로|범위|차트"):
         roster.fill(str(source), str(target), lists, "가")
     assert not target.exists() and source.read_bytes() == before
 
@@ -431,7 +437,255 @@ def test_charges(tmp_path):
     assert roster.charges(str(listed))["rows"] == [
         {"place": "교무부", "name": "김가온", "text": "시간표 작성"}, {"place": "교무부", "name": "김가온", "text": "업무분장"},
         {"place": "교무부", "name": "이나래", "text": "성적 처리\n고사 운영"}]
+    # 이름 칸이 업무 오른쪽에 있고 윗줄과 합쳐져 있으면 이름을 잇고, 그냥 빈 이름은 비워 둔다
+    book = Workbook()
+    sheet = book.active
+    for line in (["연번", "부서", "담당업무", "성명"], [1, "교무부", "학사일정", "김가온"], [2, "교무부", "시간표", None], [3, None, "충원 예정 업무", None]):
+        sheet.append(line)
+    sheet.merge_cells("D2:D3")
+    sheet.merge_cells("B3:B4")
+    later = book.create_sheet("둘째")
+    for line in (["연번", "부서", "담당업무", "성명"], [1, None, "공통 업무", None]):
+        later.append(line)
+    gap = book.create_sheet("셋째")  # 제목 위아래의 빈 줄과 왼쪽 빈 열
+    for at, value in {"C3": "2026 업무분장표", "C6": "담당업무", "D6": "성명", "C7": "연수", "D7": "박다온", "C8": "방송"}.items():
+        gap[at] = value
+    gap.merge_cells("D7:D8")
+    behind = tmp_path / "뒤.xlsx"
+    book.save(behind)
+    assert [(row["name"], row["text"]) for row in roster.charges(str(behind))["rows"]] == [("김가온", "학사일정"), ("김가온", "시간표"), ("", "충원 예정 업무"), ("", "공통 업무"), ("박다온", "연수"), ("박다온", "방송")]
+    document = HwpxDocument.new()
+    table = document.add_table(3, 2)
+    for r, line in enumerate((("담당업무", "성명"), ("학사일정", "김가온"), ("시간표", ""))):
+        for c, value in enumerate(line):
+            table.cell(r, c).text = value
+    table.merge_cells(1, 1, 2, 1)
+    document.save(tmp_path / "뒤.hwpx")
+    assert [row["name"] for row in roster.charges(str(tmp_path / "뒤.hwpx"))["rows"]] == ["김가온", "김가온"]
+    # 업무 머리글은 학교마다 다르다. '업무'가 자리 이름으로도 쓰이면 더 자세한 머리글이 업무다
+    behind = tmp_path / "뒤.csv"
+    for head in ("주요 업무", "분장사무", "세부 업무 내용"):
+        behind.write_text(f"순,부서,업무,성명,{head}\n1,교무부,학사계,김가온,연수\n", encoding="utf-8")
+        assert roster.charges(str(behind))["rows"] == [{"place": "교무부 학사계", "name": "김가온", "text": "연수"}]
+    behind.write_text("부서,성명,주요 업무\n교무부,김가온,학사일정\n교무부,이나래,업무분장\n연구부,박다온,연수\n", encoding="utf-8")  # 맡은 일이 '업무분장'인 사람
+    assert [(row["name"], row["text"]) for row in roster.charges(str(behind))["rows"]] == [("김가온", "학사일정"), ("이나래", "업무분장"), ("박다온", "연수")]
+    behind.write_text("성명,전년도 업무,올해 업무\n김가온,학사일정과 시간표 작성,출결\n", encoding="utf-8")  # 어느 쪽인지 모르면 지난해 것을 읽지 않는다
+    with pytest.raises(roster.EditError, match="업무분장 표"):
+        roster.charges(str(behind))
+    behind.write_text("부서,성명,업무\n교무부,김가온,학사일정\n부서,성명,업무\n교무부,이나래,시간표\n", encoding="utf-8")  # 쪽마다 되풀이된 머리글
+    assert [(row["name"], row["text"]) for row in roster.charges(str(behind))["rows"]] == [("김가온", "학사일정"), ("이나래", "시간표")]
+    behind.write_text("성명,업무용 전화\n김가온,02-000-0000\n", encoding="utf-8")
+    with pytest.raises(roster.EditError, match="업무분장 표"):
+        roster.charges(str(behind))
     empty = tmp_path / "빈.csv"
+    empty.write_text("번호,성명,주소\n1,김가온,서울시 어느구 어느길 12\n", encoding="utf-8")  # 업무가 없는 명단은 읽지 않는다
+    with pytest.raises(roster.EditError, match="업무분장 표"):
+        roster.charges(str(empty))
     empty.write_text("가,나\n1,2\n", encoding="utf-8")
     with pytest.raises(roster.EditError, match="업무분장 표"):
         roster.charges(str(empty))
+
+
+def test_같은_글과_명단이면_실행할_때마다_같은_번호를_준다():
+    # 집합의 차례는 프로세스마다 다르다. 해시 씨앗을 바꿔 새로 띄워 본다.
+    code = """
+import privacy, roster
+privacy.ner.Names._read = lambda self, group: None
+roster.load = lambda path: ([{"name": n} for n in ("김하늘", "이한결", "박지수", "최가을", "한정원", "윤보람", "정보람")], [])
+text = "보람아 하늘아 정원아 가을아 지수야 한결아"
+book = privacy.Book()
+roster.apply(book, privacy.ner.Names([text]), "", text)
+print([(p["real"], p["fake"]) for p in book.pairs])
+book = privacy.Book()
+for n in range(1, 9):
+    book.add(f"2030{n}", "학번")
+for name in ("김하늘", "이한결", "박지수", "최가을"):
+    book.add(name, "이름")
+book.align(["20305 김하늘", "20306 이한결", "20307 박지수", "20308 최가을"], 0)
+print([(p["real"], p["fake"]) for p in book.pairs])
+"""
+    made = [subprocess.run([sys.executable, "-c", code], cwd=Path(roster.__file__).parent, env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONIOENCODING": "utf-8"},
+                           capture_output=True, encoding="utf-8", check=True).stdout for seed in ("1", "2", "3")]
+    assert made[0].count("[학생1]") == 2 and made[0] == made[1] == made[2]
+
+
+@pytest.mark.parametrize("rows, names", [
+    ([["번호", "성", "이름"], [1, "김", "가온"], [2, "남궁", "민"], [3, "이", "솔"]], ["김가온", "남궁민", "이솔"]),
+    ([["이 름", "성 씨", "번호"], ["가온", "김", 1], ["여 우", "이", 2]], ["김가온", "이여우"]),
+    ([["이름", "성", "이름", "성"], ["가온", "김", "나래", "이"]], ["김가온", "이나래"]),
+    ([["성", "", "이름"], ["김", "", "가온"], ["", "", "나래"], ["", "", "소피아"], ["이", "", "다온"]], ["김가온", "김나래", "소피아", "이다온"]),  # 같은 성을 합친 칸
+    ([["번호", "성명", ""], ["", "성", "이름"], [1, "김", "가온"]], ["김가온"]),
+    ([["성", "이름"], ["김", "가온"], ["성", "이름"], ["이", "나래"]], ["김가온", "이나래"]),
+    ([["성별", "이름"], ["남", "가온"], ["여", "나래"]], ["가온", "나래"]),
+    ([["성", "이름"], ["남", "김가온"], ["여", "이솔"], ["여", "박나래"]], ["김가온", "이솔", "박나래"]),  # 성별을 '성'이라고 적었다
+    ([["성", "성명"], ["남", "김솔"], ["여", "이솔"]], ["김솔", "이솔"]),
+    ([["성", "이름"], ["남", "김솔"], ["여", "박나래"]], ["김솔", "박나래"]),
+    ([["성", "이름"], ["정", "정원"], ["김", "하늘"], ["이", "나래"]], ["정정원", "김하늘", "이나래"]),
+    ([["번호", "성", "이름"], [1, "김", "가온"], ["번호", "성별", "성명"], [1, "남", "최봉"]], ["김가온", "최봉"]),  # 아래 표의 머리글에서 새로 정한다
+    ([["성", "이름"], ["김", "김솔"], ["최", "최봉"], ["박", "가온"]], ["김솔", "최봉", "박가온"]),  # 이름 칸에 성까지 적었다
+])
+def test_성과_이름_칸이_나뉜_명단은_이어서_등록한다(tmp_path, rows, names):
+    path = tmp_path / "명단.csv"
+    path.write_text("\n".join(",".join(map(str, row)) for row in rows), encoding="utf-8")
+    assert [p["name"] for p in roster.read(str(path))["people"]] == names
+
+
+@pytest.mark.parametrize("groups, group", [(["2학년 1반", "2학년1반"], "2학년 1반"), (["2학년 1반", "2학년 2반"], "")])
+def test_반이_여럿인_명단은_첫_반의_것으로_적지_않는다(tmp_path, groups, group):
+    book = Workbook()
+    book.remove(book.active)
+    for n, title in enumerate(groups):
+        sheet = book.create_sheet(f"표{n}")
+        for row in ([f"{title} 명렬표"], ["번호", "성명"], [1, ("김가온", "이나래")[n]]):
+            sheet.append(row)
+    book.save(tmp_path / "명단.xlsx")
+    out = roster.read(str(tmp_path / "명단.xlsx"))
+    assert (out["group"], len(out["people"])) == (group, 2)
+
+
+@pytest.mark.parametrize("text, name", [
+    ("김솔님 어머니께 보낼 문자 써 줘", "김솔"), ("김솔세특 초안 다듬어 줘", "김솔"), ("김솔보고서 정리해 줘", "김솔"), ("3반김솔 상담 일정", "김솔"),
+    ("지율님 어머니께 보낼 문자 써 줘", "지율"), ("지율보고서 정리해 줘", "지율"), ("2학년3반지율 상담 일정", "지율"),
+    ("표지율세특\n서한결세특\n박민세특\n김솔세특", "김솔")])
+def test_다른_말에_붙여_쓴_두_글자_이름과_성을_뗀_이름도_가린다(tmp_path, text, name):
+    out = _send(tmp_path, text, _listed(tmp_path, ["표지율", "김솔"]))
+    assert name not in out["texts"]["text"]
+    assert privacy.receive(str(tmp_path / "이름표.json"), out["texts"], [])["texts"]["text"] == text
+
+
+@pytest.mark.parametrize("text", ["이상기후를 조사한다.", "전부개정 법률의 신청서와 안내문", "정보공개 청구와 정보화 교육", "김치찌개와 김치전을 만든다.",
+                                  "하늘색 도화지와 하늘공원 견학", "지수법칙과 지수방정식 단원", "이슬비가 내렸다. 이슬람 문화권", "보람찬 하루였다.", "3반이상 참여", "수상자가 많다."])
+def test_이름과_글자가_같아도_다른_낱말의_앞_토막은_가리지_않는다(tmp_path, text):
+    listed = _listed(tmp_path, ["이상", "전부", "정보", "안내", "신청", "김치", "김하늘", "박지수", "윤보람", "한이슬", "정수상"])
+    _send(tmp_path, "이상 학생, 전부 학생, 정보 학생, 안내 학생, 신청 학생, 김치 학생, 김하늘, 박지수, 윤보람, 한이슬, 정수상", listed)  # 이미 아는 일에서도 같다
+    assert _send(tmp_path, text, listed)["texts"]["text"] == text
+
+
+@pytest.mark.parametrize("text", ["수상자는 김 솔 / 서 한 결입니다.", "참가자는 표 지 율, 서 한 결", "표·지·율, 서-한-결", "표　지　율과 서\u2009한\u2009결"])
+def test_띄어_쓴_이름이_나란히_있어도_명단의_이름은_모두_가린다(tmp_path, text):
+    out = _send(tmp_path, text, _listed(tmp_path, ["표지율", "김솔", "서한결"]))
+    assert not re.search("[율솔결]", out["texts"]["text"])
+    assert privacy.receive(str(tmp_path / "이름표.json"), out["texts"], [])["texts"]["text"] == text
+
+
+def test_주소와_파일_이름에_퍼센트로_적힌_이름도_가리고_주소는_그대로_되돌린다(tmp_path):
+    listed, coded = _listed(tmp_path, ["표지율"]), quote("표지율")
+    text = f"https://a.kr/f/{coded}.hwpx 를 참고해. 할인 50%와 https://a.kr/?q={quote('날씨')}"
+    file = tmp_path / f"상담 {coded}.txt"
+    file.write_text("가", encoding="utf-8")
+    (tmp_path / "자료").mkdir()
+    out = privacy.send(str(tmp_path / "이름표.json"), True, {"text": text, "nfd": "https://a.kr/" + quote(normalize("NFD", "표지율"))}, [{"path": str(file), "name": file.name, "folder": str(tmp_path / "자료")}], roster=listed)
+    assert out["texts"] == {"text": text.replace(coded, "[학생1]"), "nfd": "https://a.kr/[학생1]"} and out["files"][0]["name"] == "상담 [학생1].txt"
+    assert privacy.receive(str(tmp_path / "이름표.json"), out["texts"], [])["texts"]["text"] == text
+
+
+def test_옛_한글_부호로_적은_주소의_이름도_가리고_그대로_되돌린다(tmp_path):
+    text = f"https://a.kr/?q={quote('표지율', encoding='cp949')}&w={quote('날씨', encoding='cp949')} 와 https://a.kr/?q={quote('날씨', encoding='cp949')}"
+    out = _send(tmp_path, text, _listed(tmp_path, ["표지율"]))["texts"]
+    assert quote("표지율", encoding="cp949") not in out["text"] and "[학생1]" in out["text"] and out["text"].endswith(text.split()[-1])
+    assert privacy.receive(str(tmp_path / "이름표.json"), out, [])["texts"]["text"] == text
+
+
+def test_늘_가릴_말은_띄어쓰기가_달라도_가린다(tmp_path):
+    assert "그아이" not in _send(tmp_path, "무지개반 그아이 이야기", _listed(tmp_path, ["김솔"], ["무지개반 그 아이"]))["texts"]["text"]
+
+
+def test_글과_표로_읽지_않는_자리에만_있는_명단의_이름도_사본에서_가린다(tmp_path):
+    book = Workbook()
+    book.active.append(["점수", 20315])
+    book.active["B1"].number_format = '0"점 표지율"'
+    book.save(tmp_path / "가.xlsx")
+    (tmp_path / "자료").mkdir()
+    listed = _listed(tmp_path, [{"name": "표지율", "number": "20315"}])
+    privacy.send(str(tmp_path / "이름표.json"), True, {}, [{"path": str(tmp_path / "가.xlsx"), "name": "가.xlsx", "folder": str(tmp_path / "자료")}], roster=listed)
+    assert "표지율" not in load_workbook(tmp_path / "자료" / "가.xlsx").active["B1"].number_format
+    privacy.receive(str(tmp_path / "이름표.json"), {}, [{"path": str(tmp_path / "자료" / "가.xlsx"), "target": str(tmp_path / "결과.xlsx")}])
+    assert "표지율" in load_workbook(tmp_path / "결과.xlsx").active["B1"].number_format
+
+
+@pytest.mark.parametrize("text", ["솔이가 오늘 다쳤어요.", "솔이는 수학을 잘함. 솔이의 태도가 좋음", "솔이한테 줄 상장", "솔이 어머니께 보낼 문자 써 줘", "김솔, 이민준이 다퉜고 솔이가 먼저 사과했다. 솔이랑 이야기함"])
+def test_한_글자_이름을_솔이라고_부른_곳도_같은_사람으로_가린다(tmp_path, text):
+    out = _send(tmp_path, text, _listed(tmp_path, ["김솔", "표지율"]))
+    assert "솔" not in out["texts"]["text"] and "학생이름" in out["texts"]["text"]
+    assert privacy.receive(str(tmp_path / "이름표.json"), out["texts"], [])["texts"]["text"] == text
+
+
+def test_한_글자_이름과_같은_낱말은_그_학생을_부른_일에서도_가리지_않는다(tmp_path):
+    listed = _listed(tmp_path, ["최별", "김솔", "박은", "정봄", "김길", "최종", "박풀"])
+    text = "별이 빛나는 밤\n솔이 울창한 산\n은이 금보다 싸다\n봄이 왔다\n길이가 길고 길이는 5cm\n종이가 젖었다\n풀이는 다음과 같다"
+    assert _send(tmp_path, text, listed)["texts"]["text"] == text
+    assert _send(tmp_path, "별이랑 달이랑 별이네", listed)["texts"]["text"] == "별이랑 달이랑 별이네"
+    assert _send(tmp_path, "별이가 울고 솔이가 웃었다. 은이는 가고 봄이는 왔다.\n" + text, listed)["texts"]["text"].endswith("\n" + text)
+
+
+def test_한_글자_이름이_같은_두_학생을_부르면_누구의_번호도_주지_않는다(tmp_path):
+    out = _send(tmp_path, "김솔과 한솔이 다퉜고 솔이가 먼저 사과했다.", _listed(tmp_path, ["김솔", "한솔"]))
+    assert "솔" not in out["texts"]["text"] and len(set(re.findall(r"\[\D+(\d+)\]", out["texts"]["text"]))) == 3
+
+
+def test_칸에_벌려_적은_두_글자_이름도_명단에_있으면_가린다(tmp_path):
+    text = "교탁\n김  솔\t표지율\t이\u3000안\n성명: 김  솔\n책상  정리\t이 안내문"
+    out = _send(tmp_path, text, _listed(tmp_path, ["표지율", "김솔", "이안"]))
+    assert not re.search("솔|이\u3000안", out["texts"]["text"]) and "책상  정리\t이 안내문" in out["texts"]["text"]
+    assert privacy.receive(str(tmp_path / "이름표.json"), out["texts"], [])["texts"]["text"] == text
+
+
+@pytest.mark.parametrize("hint", [None, "seen"])
+def test_명단을_뒤늦게_넣어도_지난_말과_제목에서_성을_뗀_이름을_가린다(tmp_path, hint):
+    book, title, listed = str(tmp_path / "이름표.json"), "가람 세특 다듬기", _listed(tmp_path, ["윤가람"])
+    hints = {"text": "typed", **({"title": hint} if hint else {})}
+    assert privacy.send(book, True, {"text": "안내문 써 줘", "title": title}, [], hints=hints)["texts"]["title"] == title
+    roster.sweep([book], listed)
+    assert "가람" not in privacy.send(book, True, {"text": "이어서 해 줘", "title": title}, [], roster=listed, hints=hints)["texts"]["title"]
+
+
+def test_명단의_이름이_다른_말에_붙어_나오고_지난_글에도_있어도_보낸다(tmp_path):
+    out = privacy.send(str(tmp_path / "이름표.json"), True, {"text": "한결세특 도와줘", "past": "한결 세특"}, [], roster=_listed(tmp_path, ["서한결"]), hints={"text": "typed", "past": "seen"})
+    assert "한결" not in "".join(out["texts"].values())
+
+
+def test_누름틀_안의_명단_자리를_채우면_한글이_인쇄하는_채운_글로_적는다(tmp_path, lists):
+    source, target = tmp_path / "양식.hwpx", tmp_path / "결과.hwpx"
+    doc = HwpxDocument.new()
+    table = doc.add_table(1, 2)
+    for column, prompt in enumerate(("[명단:이름]", "확인을 입력")):
+        doc.fields.add(f"칸{column}", prompt=prompt, paragraph=table.cell(0, column).paragraphs[0])
+    doc.save(str(source))
+    roster.fill(str(source), str(target), lists, "가")
+    fields = HwpxDocument.open(str(target)).fields.all
+    assert [f.filled for f in fields] == [True, False] * 2 and not any("명단" in f.value for f in fields)
+
+
+def test_줄을_늘리지_못하는_엑셀_빈틀은_무엇_때문인지_알린다(tmp_path):
+    book = Workbook()
+    book.active.append(["번호", "성명"])
+    book.active.append(["[명단:번호]", "[명단:성명]"])
+    book.active.print_area = "A1:B2"
+    book.active.auto_filter.ref = "A1:B2"
+    book.save(tmp_path / "틀.xlsx")
+    (tmp_path / "명단.json").write_text(json.dumps({"lists": [{"id": "a", "people": [{"name": name, "no": n} for n, name in enumerate(("김가상", "이가상"), 1)]}]}, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(EditError, match="자동 필터, 인쇄 영역"):
+        roster.fill(str(tmp_path / "틀.xlsx"), str(tmp_path / "결과.xlsx"), str(tmp_path / "명단.json"))
+
+
+def test_번호_칸이_없으면_학번의_끝이_번호이고_한_표의_같은_이름은_알린다(tmp_path):
+    source, target, lists = tmp_path / "틀.xlsx", tmp_path / "채움.xlsx", tmp_path / "명단.json"
+    book = Workbook()
+    book.active.append(["[명단:번호]", "[명단:이름]"])
+    book.save(source)
+    people = [{"name": "김가온", "number": "20103"}, {"name": "박다온", "number": "20106"}]
+    lists.write_text(json.dumps({"lists": [{"id": "가", "people": people}]}), encoding="utf-8")
+    roster.fill(str(source), str(target), str(lists), "가")
+    assert [[c.value for c in row] for row in load_workbook(target).active] == [[3, "김가온"], [6, "박다온"]]
+
+    book = Workbook()
+    for row in (["반", "성명"], [1, "김가온"], [2, "김가온"], [2, "박다온"]):
+        book.active.append(row)
+    book.save(source)
+    assert roster.read(str(source))["skipped"] == ["김가온(같은 이름이 또 있음)"]
+
+    book = Workbook()  # 학번까지 같으면 과목마다 적은 같은 학생이다
+    for row in (["학번", "성명", "과목"], [20103, "김가온", "국어"], [20103, "김가온", "수학"]):
+        book.active.append(row)
+    book.save(source)
+    assert roster.read(str(source))["skipped"] == []

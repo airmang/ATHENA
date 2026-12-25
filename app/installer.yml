@@ -4,8 +4,9 @@ appId: kr.schoolagent.athena
 productName: 아테나
 extraMetadata: {main: app/main.cjs}
 directories: {output: dist/installer}
-files: [package.json, LICENSE.txt, app/**, '!app/engine', '!app/engine/**', '!app/hwpx-tools/.venv/**', '!app/tests/**', '!app/bundle.mjs', '!app/verify-bundle.mjs', '!app/notices.mjs', '!app/licenses/**', '!app/installer.*', '!app/store.yml', '!app/store-beta.yml', '!app/store/**', '!app/beta.cjs', '!app/beta/**', '!app/pdf/node_modules/**', '!app/browser/node_modules/**', '!**/__pycache__/**']
+files: [package.json, LICENSE.txt, app/**, '!app/engine', '!app/engine/**', '!app/hwpx-tools/.venv/**', '!app/tests/**', '!app/bundle.mjs', '!app/slim.py', '!app/pdf/pack.mjs', '!app/verify-bundle.mjs', '!app/notices.mjs', '!app/licenses/**', '!app/installer.*', '!app/store.yml', '!app/store-beta.yml', '!app/store/**', '!app/beta.cjs', '!app/pdf/node_modules/**', '!app/browser/node_modules/**', '!app/term/**', '!**/__pycache__/**']
 asar: false
+electronFuses: {enableCookieEncryption: true} # "웹 로그인 남겨 두기"로 남긴 쿠키를 윈도 사용자의 열쇠로 잠근다
 electronLanguages: [ko, en-US]
 npmRebuild: false
 win: {target: nsis, icon: app/icon.ico}

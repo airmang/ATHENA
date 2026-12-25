@@ -12,7 +12,7 @@ async function fromRoster(box, take) {
   const say = text => box.replaceChildren(el('p', text, {className: 'told'}))
   let lists
   try { lists = await athena.roster() } catch (error) { return say(error.message) }
-  if (!lists.length) return say('학교 업무와 자료의 학생 명단에 명렬표나 출석부를 먼저 넣어 주세요.')
+  if (!lists.length) return say('왼쪽 "업무"의 학생 명단에 명렬표나 출석부를 먼저 넣어 주세요.')
   const use = list => { const n = take(list.people.map(p => ({...p, group: list.group || list.name}))); say(n ? `${n}명을 넣었습니다.` : '이미 모두 들어 있습니다.') }
   if (lists.length === 1) return use(lists[0])
   box.replaceChildren(el('p', '어느 명단에서 가져올까요?', {className: 'told'}), ...lists.map(list => el('button', `${list.group || list.name} (${list.people.length}명)`, {type: 'button', onclick: () => use(list)})))

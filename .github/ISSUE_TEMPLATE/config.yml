@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 개인정보가 새는 문제, 보안 문제
+    url: https://athena-info.athena-school.workers.dev/tell
+    about: 공개 이슈에 적지 말고 여기로 알려 주세요.
+  - name: 사용 안내
+    url: https://athena-docs.athena-school.workers.dev
+    about: 시작하기, 문제 해결, 자주 묻는 것

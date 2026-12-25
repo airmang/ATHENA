@@ -4,7 +4,7 @@
 바탕 모델은 [atonlee/koelectra-ko-pii-ner](https://huggingface.co/atonlee/koelectra-ko-pii-ner), [monologg/koelectra-small-v3-discriminator](https://huggingface.co/monologg/koelectra-small-v3-discriminator)이다.
 바탕의 학습 자료는 KDPII(연세대 김한샘 연구실, TSCIENTIFIC), townboy/korean-pii-dataset, BCCard/privacy-filter-openpii-masking이고 모두 CC BY 4.0이다.
 
-현재 `model.onnx`는 15,655,203바이트다. SHA256은 `5081f19f1829d990fb17b84fbde515d31a261d49c1701ca281ef3bfd75e804f3`이다.
+현재 `model.onnx`는 15,629,672바이트다. SHA256은 `6743c8c029d076b5146434e187d63d102a2abb030bc3754a0300883ef66966c3`이다. 보정까지 마친 모델(SHA256 `5081f19f1829d990fb17b84fbde515d31a261d49c1701ca281ef3bfd75e804f3`)을 [빠르게.py](학습/빠르게.py)로 다시 적은 것이고, 답은 비트까지 같다. VNNI가 없는 CPU에서는 `ner.py`가 정확한 곱을 고른다.
 
 ## 짧은 말 보정
 
@@ -12,7 +12,7 @@
 
 입력 전체가 한글 한 낱말(2~4자, 1~3토큰)이고 원래 이름 확률이 모든 토큰에서 0.3 이상 0.998 미만일 때만 보정한다. 두 학습 조건 중 하나 이상에서 작은 신경망이 일반어로 강하게 판단하고, 토큰과 이웃 토큰 쌍의 출현 분포도 뒷받침해야 한다. 그때만 이름 시작과 이어짐의 점수를 함께 낮춰 합산 확률을 0.15로 맞춘다. 등록 명단의 0.1과 호칭 앞의 0.005보다 높게 두었다.
 
-검증틀을 뺀 학교 합성 글 4,146편에서 이름과 일반어를 뽑았다. 가상 이름과 조사·어미를 붙인 예시를 더해 두 묶음(32,250개와 41,560개, 서로 중복 있음)을 만들었다. 토큰 통계에는 [은전한닢 mecab-ko-dic 2.1.1](https://bitbucket.org/eunjeon/mecab-ko-dic/downloads/)(Yongwoon Lee, Yungho Yu, [Apache-2.0](LICENSE))의 일반 명사·부사·연결 어미만 사용했다. 사전 원문과 학습용 라이브러리는 앱에 넣지 않는다.
+검증틀을 뺀 학교 합성 글 4,146편에서 이름과 일반어를 뽑았다. 가상 이름과 조사·어미를 붙인 예시를 더해 두 묶음(32,250개와 41,560개, 서로 중복 있음)을 만들었다. 토큰 통계에는 [은전한닢 mecab-ko-dic 2.1.1](https://bitbucket.org/eunjeon/mecab-ko-dic/downloads/)(Yongwoon Lee, Yungho Yu, [Apache-2.0](LICENSE))의 일반 명사·부사·연결 어미만 사용했다. 학습용 라이브러리는 앱에 넣지 않는다. 사전에서는 아래의 낱말 목록만 넣는다.
 
 이름 놓침 / 잘못 바꿈을 실제 가리는 위치로 비교했다. 이름 중 한 글자라도 남으면 놓침으로 세고, 어떤 정답과도 겹치지 않는 가림을 잘못 바꿈으로 센다.
 
@@ -26,6 +26,14 @@
 새 글에서 바로잡은 네 낱말 중 세 개는 보정기 학습 예시에도 있었다. 입력 전체가 그 예시와 다른 글에서 확인된 차이는 한 곳이다. 사전에 있던 낱말이나 본체가 학습한 표현과 겹칠 수 있어 실제 학교의 오류율로 일반화할 수 없다.
 
 위 표와 아래 증류 비교는 가리개가 국어사전(Kiwi)으로 보통 낱말을 거르던 때 잰 것이다. 지금 가리개에는 그 사전이 없다.
+
+## 보통 명사 목록
+
+`nouns.txt.gz`는 [은전한닢 mecab-ko-dic 2.1.1](https://bitbucket.org/eunjeon/mecab-ko-dic/downloads/)(Yongwoon Lee, Yungho Yu, [Apache-2.0](LICENSE))의 일반 명사(`NNG.csv`)와 부사(`MAG.csv`)에서 한글 2~4자 낱말만 뽑아 고쳐 담은 것이다. 194,301낱말, 661,351바이트다. 모델이 이름이라고 했지만 덜 확신하고(`privacy.py`의 `NOUN_SURE` 미만) 호칭도 이름표("이름:")도 붙지 않은 말이 여기 있으면 이름으로 받지 않는다. 알레르기 칸의 '땅콩'이 학생으로 가려지던 것을 막는다.
+
+사람 이름으로도 흔한 말은 뽑을 때 뺐다. 같은 사전의 인명(`Person.csv`, `Person-actor.csv`)에 있는 세 글자 이름과, 그 인명 셋 이상에 쓰인 두 글자 이름('하늘', '보람'), 그 이름에 '이'를 붙인 말('지은이')이다. 낱말을 손으로 더하거나 빼지 않는다. '바다', '가온'처럼 그 인명에 드문 이름은 목록에 남아 있어, 모델이 덜 확신하면 놓칠 수 있다.
+
+앱의 엔진 환경에서 `python names/학습/사전.py mecab-ko-dic-2.1.1-20180720`으로 다시 만든다. 받는 곳과 해시는 아래 "짧은 말 보정만 다시 하기"에 있다.
 
 ## 추가 학습에 쓴 것
 
@@ -78,7 +86,10 @@ python 내보내기.py 모델 내보낸것
 ```
 python 채우기.py 틀 학교.jsonl
 python 짧은말.py 보정전.onnx 학교.jsonl mecab-ko-dic-2.1.1-20180720 보정후.onnx
+python 빠르게.py 보정후.onnx ../model.onnx
 ```
+
+앱은 `빠르게.py`까지 거친 모델만 읽는다. 그 앞의 모델은 `attention_mask`도 받아서 그대로 놓으면 오류로 멈춘다.
 
 ## 한계
 

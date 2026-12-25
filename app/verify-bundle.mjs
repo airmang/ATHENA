@@ -6,8 +6,8 @@ import path from 'node:path'
 
 export const requiredFiles = [
   'runtime/hermes/python.exe', 'runtime/docs/python.exe', 'runtime/school/python.exe', 'runtime/hwpx/python.exe',
-  'runtime/engine/cli.py', 'runtime/engine/guard.py', 'runtime/box/uv/uv.exe', 'runtime/NOTICES.txt',
-  'app/app/pdf/node_modules', 'app/app/browser/node_modules'
+  'runtime/hermes/python314.zip', 'runtime/docs/python313.zip', 'runtime/tools.json', 'runtime/engine/cli.py', 'runtime/engine/guard.py', 'runtime/box/uv/uv.exe', 'runtime/NOTICES.txt',
+  'app/app/pdf/node_modules', 'app/app/browser/node_modules', 'runtime/term/node_modules/node-pty/prebuilds/win32-x64/conpty.node'
 ]
 
 // 압축 파일 전체를 한꺼번에 메모리에 올리지 않는다.

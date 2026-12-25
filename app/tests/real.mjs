@@ -97,7 +97,7 @@ assert.deepEqual(hashes((await now()).documents), hashes(work.documents), '되�
 work = await now()
 const back = work.messages.at(-1)
 assert.ok(back.differ.some(d => /47/.test(d.mine) && /43/.test(d.theirs)), '어긋난 곳을 알리지 않음')
-await page.locator('#summary .ask button').first().click(); await page.waitForSelector('#status:not([hidden])'); await settle('7-맞춤')
+await page.locator('#asks .ask button').first().click(); await page.waitForSelector('#status:not([hidden])'); await settle('7-맞춤')
 work = await now()
 const last = await page.evaluate(([id, name]) => window.agent.do('view', {id, name}), [work.id, sheet.name])
 assert.ok(Object.values(last.spots).some(t => /43/.test(t)), '다른 문서에 맞추지 않음')

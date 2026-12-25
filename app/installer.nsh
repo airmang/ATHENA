@@ -1,7 +1,7 @@
 ﻿!include "${PROJECT_DIR}\dist\engine\pack\runtime.nsh"
 !include "FileFunc.nsh"
 
-; 쓰던 판을 지우기 전에 빈 공간부터 본다. 설치한 뒤 1.2GB이고, 푸는 동안 더 든다.
+; 쓰던 판을 지우기 전에 빈 공간부터 본다. 설치한 뒤 1.1GB이고, 푸는 동안 더 든다.
 !macro customInit
   ${GetRoot} "$INSTDIR" $R0
   ${DriveSpace} "$R0\" "/D=F /S=M" $R1
@@ -23,7 +23,7 @@
   ${endIf}
 !macroend
 
-; 파이썬 묶음은 파일이 3만 개가 넘는다. electron-builder는 임시 폴더에 풀고 다시 옮기는데, 옮길 때 백신이 파일마다 살펴 10분 가까이 걸린다.
+; 파이썬 묶음은 파일이 1만 개가 넘는다. electron-builder는 임시 폴더에 풀고 다시 옮기는데, 옮길 때 백신이 파일마다 살펴 10분 가까이 걸린다.
 ; 묶을 때 만든 목록으로 파일 수와 필수 실행 파일, 고지, PDF와 브라우저 부품을 확인한다.
 !macro customFiles_x64
   File /oname=$PLUGINSDIR\runtime.7z "${PROJECT_DIR}\dist\engine\pack\runtime.7z"
@@ -65,7 +65,7 @@
     ClearErrors
     ${GetOptions} $R0 "/S" $R1
     ${if} ${Errors}
-      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "아테나에 둔 것도 이 PC에서 지울까요?$\r$\n$\r$\n맡긴 일, 받은 자료, 만든 문서와 지난 판, 배운 것, 학교 양식, ChatGPT 연결이 지워지고 되돌릴 수 없습니다. 다른 곳에 저장한 문서는 남습니다.$\r$\n$\r$\n'아니요'를 누르면 남겨 두며, 다시 설치하면 이어서 쓸 수 있습니다." IDNO athenaKeep
+      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "아테나에 둔 것도 이 PC에서 지울까요?$\r$\n$\r$\n맡긴 일, 받은 자료, 만든 문서와 이전 버전, 배운 것, 학교 양식, 학생 명단, AI 연결이 지워지고 되돌릴 수 없습니다. 다른 곳에 저장한 문서는 남습니다.$\r$\n$\r$\n'아니요'를 누르면 남겨 두며, 다시 설치하면 이어서 쓸 수 있습니다." IDNO athenaKeep
         ; 일과 자료, 엔진 쪽 폴더(기억, ChatGPT 연결)는 앱이 "모두 지우기"와 같은 길로 지운다. 설정과 화면 기억이 남는 폴더는 앱이 꺼진 뒤 여기서 지운다.
         nsExec::Exec /TIMEOUT=180000 '"$INSTDIR\아테나.exe" --wipe'
         Pop $R0

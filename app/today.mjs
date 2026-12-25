@@ -6,6 +6,20 @@ const plus = (key, days) => { const d = new Date(`${key}T00:00`); d.setDate(d.ge
 // 교시 시각 파일. 예전에는 시작 시각 목록만 적었다. length는 한 교시의 분이다.
 export const bellsOf = kept => Array.isArray(kept) ? {starts: kept, length: 50} : {starts: kept?.starts || [], length: kept?.length || 50}
 
+// 한 교시의 분. 적어 둔 것이 없으면 정해 둔 학교의 이름으로 학교급을 본다.
+export const lessonLength = (kept, school = '') => kept ? bellsOf(kept).length : school.includes('초등학교') ? 40 : school.includes('중학교') ? 45 : 50
+
+// 교시 시각의 빈 칸을 앞 교시의 시작 + 한 교시 + 쉬는 시간 10분으로 채운다. own은 교사가 적거나 지운 칸이라 덮지 않는다.
+// 점심의 자리와 길이는 학교마다 달라 5교시는 짐작하지 않는다. 교사가 5교시를 적으면 그 뒤를 채운다.
+export function fillBells(cells, length) {
+  const out = []
+  for (const [k, {value, own}] of cells.entries()) {
+    const from = minutes(out[k - 1]), at = from + length + 10
+    out.push(own ? value : !k || k === 4 || from == null || at >= 1440 ? '' : `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`)
+  }
+  return out
+}
+
 // 화면이 "이번 주"로 보이는 주의 월요일. 일요일에는 다음 날인 월요일이다. 시간표 화면과 오늘 화면이 이 하나를 같이 쓴다.
 export const mondayOf = (day, weeks = 0) => { const d = new Date(day); d.setDate(d.getDate() + 1 - d.getDay() + weeks * 7); return d }
 
@@ -40,4 +54,33 @@ export function nudges({year, lists = [], mine, duties = []}, shut = [], now = n
   const duty = duties.filter(d => !d.done && d.due && d.due <= plus(today, 7)).sort((a, b) => a.due.localeCompare(b.due))[0]
   const event = (year?.events || []).filter(e => e.day >= plus(today, 2) && e.day <= plus(today, 21) && !e.off && !/휴업|공휴|방학/.test(`${e.name} ${e.note || ''}`)).sort((a, b) => a.day.localeCompare(b.day))[0]
   return {...(duty && {duty}), ...(event && {event})}
+}
+
+// 그 학년도, 그 반과 과목에 적어 둔 것(lessons.cjs와 같은 기준). 반 이름은 해마다 되풀이된다.
+export const lessonOf = (list, {day, lesson}) => list.find(l => l.class === lesson.class && l.subject === lesson.subject && l.year === Number(day.slice(0, 4)) - (day.slice(5) < '03-01' ? 1 : 0))
+// 한 수업 칸에 보일 메모. own: 그 시간에 적은 것, past: 같은 반·과목의 지난 시간 것, first: 지난 메모 뒤로 처음 오는 칸인지.
+// today보다 앞선 칸은 세지 않아, 메모를 적지 않고 넘긴 시간이 있어도 다음 칸에 보인다.
+export function lessonNote(list, weeks, {day, lesson}, today = '') {
+  const later = (a, b) => a.day > b.day || a.day === b.day && a.period > b.period, here = {day, period: lesson.period}
+  const notes = lessonOf(list, {day, lesson})?.notes || [], past = notes.findLast(n => later(here, n)) || null
+  const between = past && weeks.some(w => w.lessons.some(l => { const at = {day: plus(w.monday, l.day - 1), period: l.period}; return !l.gone && l.class === lesson.class && l.subject === lesson.subject && at.day >= today && later(at, past) && later(here, at) }))
+  return {own: notes.find(n => n.day === day && n.period === lesson.period) || null, past, first: Boolean(past) && !between}
+}
+
+// 오늘 화면에 아직 안 이은 것. 메뉴 단추의 id로 준다. 권하는 것을 닫았으면(nudges와 같은 'setup') 비운다.
+export const lacks = ({ready, year, rosters, duties = []}, shut = []) => shut.includes('setup') ? [] : [!ready && 'clock', !year && 'year', !rosters && 'names', !duties.length && 'term'].filter(Boolean)
+
+// 퇴근 전 정리. 평일에 그날 마지막 수업이 끝났거나 오후 4시가 지났을 때만 준다. 보일 것이 없으면 null이다.
+// next: 주말과 학사일정의 쉬는 날을 건너뛴 다음 날의 첫 수업, 마감, 학교 일정
+export function wrapUp({weeks = [], bells, duties = [], year, works = []}, now = new Date()) {
+  const today = dayKey(now), at = lessonsAt(weeks, bells, now), list = ahead(weeks, today), todays = list.filter(x => x.day === today)
+  const over = at.timed && todays.length && !at.now && at.next?.day !== today
+  if ([0, 6].includes(now.getDay()) || !over && now.getHours() < 16) return null
+  const on = time => time && dayKey(new Date(time)) === today, rest = key => [0, 6].includes(new Date(`${key}T00:00`).getDay()) || (year?.events || []).some(e => e.off && e.day === key)
+  let day = plus(today, 1); while (rest(day)) day = plus(day, 1)
+  const left = duties.filter(d => !d.done && d.due).sort((a, b) => a.due.localeCompare(b.due))
+  const first = list.find(x => x.day === day)?.lesson || null
+  const next = {day, word: day === plus(today, 1) ? '내일' : day <= plus(today, 6) ? `${'일월화수목금토'[new Date(`${day}T00:00`).getDay()]}요일` : '다음 등교일', lesson: first, start: first && bellsOf(bells).starts[first.period - 1] || '', duties: left.filter(d => d.due > today && d.due <= day), events: (year?.events || []).filter(e => e.day === day)}
+  const out = {done: duties.filter(d => on(d.done)), works: works.filter(w => w.state === 'done' && on(w.updated)), left: left.filter(d => d.due <= today), next}
+  return out.done.length || out.works.length || out.left.length || next.lesson || next.duties.length || next.events.length ? out : null
 }

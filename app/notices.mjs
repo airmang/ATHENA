@@ -33,7 +33,7 @@ function node(modules) {
     const folder = path.join(modules, name)
     if (name.startsWith('@')) { found.push(...node(folder)); continue }
     let pack; try { pack = JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf8')) } catch { continue }
-    const files = fs.readdirSync(folder), legal = all(files.filter(LEGAL).map(file => path.join(folder, file)))
+    const files = fs.readdirSync(folder), legal = all([...files.filter(LEGAL), ...files.includes('THIRD_PARTY') ? fs.readdirSync(path.join(folder, 'THIRD_PARTY')).map(file => path.join('THIRD_PARTY', file)) : []].map(file => path.join(folder, file)))
     const readme = legal.length ? [] : all(files.filter(file => /^readme/i.test(file)).map(file => path.join(folder, file))).filter(text => /permission is hereby granted|redistribution and use/i.test(text))
     found.push({kind: 'js', name: pack.name, version: pack.version, license: typeof pack.license === 'string' ? pack.license : pack.license?.type || '', texts: [...legal, ...readme]}, ...node(path.join(folder, 'node_modules')))
   }
@@ -65,7 +65,7 @@ export function write(items) {
   const groups = new Map(), full = item => `${item.name} ${item.version}`.trim()
   for (const item of items) for (const text of item.texts) groups.set(text, [...(groups.get(text) || []), full(item)])
   const line = '-'.repeat(72)
-  return ['아테나에 든 공개 프로그램', '', '아테나는 아래의 공개 프로그램과 모델, 글꼴을 담아 배포합니다. 저마다의 라이선스 조건에 따라 이름과 판, 라이선스 글을 싣습니다.',
+  return ['아테나에 든 공개 프로그램', '', '아테나는 아래의 공개 프로그램과 모델, 글꼴을 담아 배포합니다. 저마다의 라이선스 조건에 따라 이름과 버전, 라이선스 글을 싣습니다.',
     '아테나의 창을 띄우는 Electron과 Chromium의 고지는 아테나를 설치한 폴더의 LICENSE.electron.txt와 LICENSES.chromium.html에 있고, 설정의 정보에서도 엽니다.', '',
     `담긴 것 ${items.length}개`, '', ...items.map(item => `${full(item)}  (${item.license || '라이선스 이름이 적혀 있지 않음'})${item.texts.length ? '' : '  * 라이선스 글이 꾸러미에 들어 있지 않습니다'}`),
     ...[...groups].flatMap(([text, names]) => ['', line, [...new Set(names)].join(', '), line, '', text]), ''].join('\n')

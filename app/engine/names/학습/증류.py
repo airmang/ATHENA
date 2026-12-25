@@ -33,7 +33,7 @@ model = AutoModelForTokenClassification.from_pretrained(ask.base).to(dev)
 
 def logits(ids):
     with torch.no_grad():
-        return first(input_ids=torch.tensor([[CLS, *ids, SEP]], device=dev)).logits[0, 1:-1].float().cpu()
+        return first(input_ids=torch.tensor([[CLS, *ids, SEP]], device=dev)).logits[0, 1:-1].float().cpu()  # noqa: F821 - 다 쓴 뒤 아래에서 지운다
 
 
 def cut(n):

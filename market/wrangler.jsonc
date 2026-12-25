@@ -1,0 +1,10 @@
+{
+  // 서식 마켓. 올리는 법은 README.md
+  "name": "athena-papers",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  // 요청 기록에는 접속 주소(IP)가 남을 수 있어 끈다.
+  "observability": {"enabled": false},
+  "preview_urls": false,
+  "d1_databases": [{"binding": "DB", "database_name": "athena-papers", "database_id": "bca1733b-6788-47ab-b38d-996a66b18014"}]
+}

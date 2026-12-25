@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ko" data-mode="light" data-theme="inkgold" data-font="hahmlet">
+<head>
+<meta charset="utf-8">
+<script src="mode.js"></script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; media-src blob:; font-src 'self' data:; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<title>아테나 옆 창</title>
+<link rel="stylesheet" href="style.css">
+<style>
+body { display: flex; flex-direction: column; padding: 16px 20px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 12px; }
+header > div { flex: 1 1 200px; min-width: 0; }
+#open { flex: none; min-height: 32px; padding: 0; border: 0; color: var(--soft); font-size: 14px; text-decoration: none; }
+#open:hover:enabled { background: none; color: var(--ink); text-decoration: underline; text-underline-offset: .3em; }
+#tabs { flex: none; flex-wrap: wrap; max-height: 30vh; overflow-y: auto; scrollbar-width: thin; padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
+#tabs button { flex: 0 1 auto; min-width: 0; } #tabs span { overflow: hidden; text-overflow: ellipsis; }
+#messages a { color: var(--green); text-underline-offset: .3em; } #messages pre { white-space: pre-wrap; overflow-wrap: anywhere; } #messages:focus-visible { outline-offset: -2px; } #media { margin-top: 10px; align-items: stretch; } #media > p { margin: auto; color: var(--soft); }
+</style>
+</head>
+<body>
+<header><div><h1 id="title"></h1><p id="project"></p></div><button id="open" type="button" title="이 일을 큰 창에서 열어 이어서 말합니다">큰 창에서 열기</button></header>
+<div id="tabs" role="tablist" aria-label="대화와 문서"></div>
+<div id="messages" role="tabpanel" aria-label="대화" tabindex="0"></div>
+<div id="media" role="tabpanel" aria-label="문서" hidden></div>
+<script type="module" src="aside.mjs"></script>
+</body>
+</html>

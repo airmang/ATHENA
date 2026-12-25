@@ -17,7 +17,7 @@ coverage/
 *.db
 *.db-*
 *.hwpx
-!app/tests/jobs/*.hwpx
+!app/tests/eval/**/*.hwpx
 *.hwp
 *.xlsx
 *.xls
@@ -33,7 +33,7 @@ coverage/
 *.swp
 Thumbs.db
 
-!app/tests/fresh/*.xlsx
+!app/tests/eval/**/*.xlsx
 
 # 문서 사이트
 docs/.vitepress/dist/

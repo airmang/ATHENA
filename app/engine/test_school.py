@@ -83,6 +83,16 @@ def test_등록한_서식은_칸이_다_맞으면_학교_양식에_넣고_시험
     assert json.loads((folder / "학교양식" / ".초안" / "가온고-원안지" / "kit.json").read_text(encoding="utf-8"))["kit"] == "가온고-원안지"
 
 
+def test_가린_표시가_든_이름으로는_등록을_시작하지_않는다(work):
+    folder, call, asked = work
+    form(folder / "자료" / "[학생1].hwpx")
+    out = call(["exam_kit_draft", {"form_file": "자료/[학생1].hwpx", "name": "가온고-[학생1]"}],
+               ["form_register", {"form_file": "자료/[학생1].hwpx", "kit": "가온고-[학생1]"}],
+               ["form_register", {"form_file": "자료/[학생1].hwpx", "kit": "가온고-출장", "name": "[학생1]"}])
+    assert all(o["상태"] == "멈춤" and "다른 이름" in o["안내"] for o in out) and not asked
+    assert not list((folder / "학교양식").rglob("*.hwpx"))
+
+
 def test_한_줄_본문은_글이고_실제로_있는_파일만_경로로_본다(work):
     folder, call, _ = work
     (folder / "작업" / "본문.txt").write_text("1. 관련: 계획.hwpx  끝.", encoding="utf-8")
@@ -170,6 +180,11 @@ def test_원안지_등록은_값의_꼴이_틀리면_마치지_않고_까닭을_
                         ({"text_slots": [{**slot, "find": "없는 글"} if slot["name"] == "총쪽수" else slot for slot in good["text_slots"]]}, "총쪽수")):
         out = finish(change)
         assert out["상태"] == "확인할 곳 있음" and why in out["고칠_곳"][0] and "Traceback" not in out["고칠_곳"][0], out
+    # hwpx-school의 등록 점검은 등록 중인 양식을 찾지 못해 숨긴다. 그 점검이 보는 모르는 칸 이름은 마치기가 잡는다(915f44c부터)
+    assert call(["exam_form_check", {"kit": "가온고"}]) == [{"오류": "'exam_form_check'"}]
+    if "def exam_form_check" in (ROOT / "mcp" / "hwpx_school_mcp" / "server.py").read_text(encoding="utf-8"):
+        out = finish({"text_slots": [*good["text_slots"], {**good["text_slots"][0], "name": "인쇄", "fill": "{인쇄}"}]})
+        assert out["상태"] == "확인할 곳 있음" and "모르는 칸 이름 {인쇄}" in out["고칠_곳"][0], out
     # 견본과 달리 제목이 없는 상자(null)는 엔진이 받는 값이라 꼴로 막지 않는다. 만점을 받지 않고 논술형이 꼭 있어야 하는 양식도 지나가고, 마치면 머리 값이 들어간 자리를 알린다
     assert not asked and "채운 자리: 학년도·학기·차, 학년, 과목" in finish({"boxes": {**good["boxes"], "보기": {**good["boxes"]["보기"], "title": None, "title_match": None}}, "front_matter": {"required": [*good["front_matter"]["required"], "논술형", "답항"], "optional": ["대상"]}})["안내"] and [a["path"] for a in asked] == ["가온고"]
     # 시험지 도구의 form은 원안지 파일이라 작업 폴더 안의 자리로 받고, 서식 도구의 form은 이름이라 자리를 받지 않는다
@@ -177,3 +192,43 @@ def test_원안지_등록은_값의_꼴이_틀리면_마치지_않고_까닭을_
     out = call(["exam_build", {"manuscript": "작업/시험.md", "kit": "가온고", "form": "자료/원안지.hwpx", "out_dir": "결과"}], ["exam_build", {"manuscript": "작업/시험.md", "kit": "가온고", "form": "../원안지.hwpx"}],
                ["form_merge", {"names_file": "작업/시험.md", "kit": "가온고", "form": "자료/원안지.hwpx"}])
     assert "밖의 파일" not in out[0]["안내"] and "이름만" not in out[0]["안내"] and "밖의 파일" in out[1]["안내"] and "이름만" in out[2]["안내"], out
+
+
+def test_답에_든_윈도_계정_이름은_적는_꼴이_달라도_지운다(tmp_path):
+    code = """import os, sys
+os.path.expanduser = lambda path: r"C:\\Users\\KimGyuri"
+sys.path.insert(0, sys.argv[1]); sys.stdout.reconfigure(encoding="utf-8")
+import school
+for text in (r"C:\\Users\\KimGyuri\\a.hwpx", "c:/users/kimgyuri/a.hwpx", r"c:\\\\users\\\\kimgyuri\\\\a.hwpx", r"C:\\Users\\KIMGYU~1\\a.hwpx", "c:/users/kimgyu~1/a.hwpx"):
+    print(school.clean([text])[0])
+print(school.clean("3/4쪽, 자료/users.xlsx"))"""
+    done = subprocess.run([PYTHON, "-c", code, str(Path(__file__).parent)], cwd=tmp_path, env={**os.environ, "SCHOOL_WORK_DIR": str(tmp_path)}, capture_output=True, encoding="utf-8", timeout=60)
+    assert done.stdout.splitlines() == ["a.hwpx"] * 5 + ["3/4쪽, 자료/users.xlsx"], done.stderr
+
+
+def test_보호를_켠_일의_엔진은_원고와_설정_안에_적힌_일_폴더_밖의_파일을_열지_않는다(work, monkeypatch):
+    import zipfile
+    folder, call, _ = work
+    kit, away = ROOT / "report" / "kits" / "standard", folder.parent / "교사 문서"
+    away.mkdir()
+    shutil.copy2(kit / "예시그림" / "활동1.png", away / "증명사진.png")
+    form(away / "상담기록.hwpx", "비밀 상담 기록"); form(folder / "자료" / "신청서.hwpx")
+    picture, record = (away / "증명사진.png").read_bytes(), (away / "상담기록.hwpx").read_bytes()
+    (folder / "작업" / "값.json").write_text(json.dumps({"성명": "가", "출장지": "나"}, ensure_ascii=False), encoding="utf-8")
+    kits = {"이름": "가온고-출장", "서식": {"출장신청서": {"파일": "../../../교사 문서/상담기록.hwpx", "칸": {"성명": "성명 > right", "출장지": "출장지 > right"}}}}
+
+    def build(place):
+        (folder / "작업" / "계획.json").write_text((kit / "예시_결과보고.json").read_text(encoding="utf-8").replace("예시그림/활동1.png", place), encoding="utf-8")
+        (folder / "작업" / "문제.md").write_text(f"---\nkit: standard\ntitle: 그림 문항\ntotal: 2\n---\n\n## 그림을 보고 답하시오. {{2점}}\n![수업 장면]({place}){{width=6cm}}\n:::서술칸 2줄\n:::정답\n모둠 토의\n:::\n", encoding="utf-8")
+        return call(["report_build", {"plan_json": "작업/계획.json", "out_file": "결과/보고.hwpx"}], ["assessment_build", {"manuscript": "작업/문제.md"}])
+    inside = lambda: b"".join(z.read(name) for file in folder.rglob("*.hwpx") for z in [zipfile.ZipFile(file)] for name in z.namelist())
+    for place in ("../../교사 문서/증명사진.png", (away / "증명사진.png").as_posix()):
+        assert all(out["상태"] == "멈춤" and "폴더 밖의 파일" in out["안내"] for out in build(place))
+    call(["form_register", {"form_file": "자료/신청서.hwpx", "kit": "가온고-출장", "name": "출장신청서"}])
+    out = call(["exam_kit_write", {"name": "가온고-출장", "file": "kit.json", "content": json.dumps(kits, ensure_ascii=False)}], ["form_check_mapping", {"kit": "가온고-출장"}],
+               ["form_fill", {"kit": "가온고-출장", "fill_json": "작업/값.json", "out_file": "결과/신청.hwpx"}],
+               ["form_mark", {"kit": "가온고-출장", "name": "출장신청서", "pairs": {"비밀 상담 기록": "바꾼 글"}}])
+    assert (away / "상담기록.hwpx").read_bytes() == record  # 교사의 원본을 고치지 않는다
+    assert picture not in inside() and "비밀 상담 기록".encode() not in inside() and "비밀 상담" not in json.dumps(out, ensure_ascii=False)
+    monkeypatch.setenv("SCHOOL_OPEN", "1")  # 보호를 끈 일에는 두지 않는다
+    assert build((away / "증명사진.png").as_posix())[1]["상태"] in ("완성", "확인할 곳 있음") and picture in inside()

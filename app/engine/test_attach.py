@@ -508,6 +508,7 @@ def test_가리는_도중에_가리개가_멈춰도_먼저_놓은_사본은_남�
     placed = room.files()
     (room.folder / "새 상담.txt").write_text("김하늘 학생 상담", encoding="utf-8")
     room.guard.process.kill()
+    room.guard.process.stdout.read()  # 윈도의 가상 환경은 파이썬을 한 번 더 띄워, 그 아이까지 꺼져야 닫힌다
     with pytest.raises(Gone):
         room.bring()
     assert room.files() == placed and room.state["in"]

@@ -4,6 +4,7 @@
 const {spawn} = require('node:child_process')
 const {createHash} = require('node:crypto')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 
 // 헤르메스의 scripts/install.ps1이 적어 둔 판과 지문
@@ -34,4 +35,13 @@ class Shell {
     } finally { fs.rmSync(part, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}) }
   }
 }
-module.exports = {Shell}
+// 엔진은 앱의 빈 홈에서 돈다. 엔진이 홈의 자리를 AI에게 알려 주므로 윈도 사용자 이름이 없는 곳이어야 한다.
+// 보호를 끈 일의 명령만 교사의 홈과 설정(git 이름, 열쇠 등)을 쓴다. 헤르메스는 명령을 처음 돌릴 때 로그인 셸의 환경을 받아 두고, 그 셸은 빈 홈의 이 파일을 읽는다.
+function homeward(home, platform = process.platform) {
+  const file = path.join(home, '.bash_profile'), quote = text => `'${text.replaceAll("'", "'\\''")}'`
+  // 윈도의 Git Bash 안에서는 홈이 /c/Users/… 꼴이어야 PATH처럼 쌍점으로 잇는 글이 갈라지지 않는다. 윈도 프로그램을 부를 때는 셸이 도로 바꿔 준다.
+  const text = `export HOME=${platform === 'win32' ? `"$(cygpath -u ${quote(os.homedir())})"` : quote(os.homedir())}\nexport USERPROFILE=${quote(os.homedir())}\n`
+  if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text) return
+  fs.mkdirSync(home, {recursive: true}); fs.writeFileSync(file, text)
+}
+module.exports = {Shell, homeward}

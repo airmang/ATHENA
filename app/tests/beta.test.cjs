@@ -131,12 +131,17 @@ test('새 횟수를 세지 않아도 14일이 되면 다시 보내지 않고 파
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).days, {})
 })
 
+test('소스로 켠 앱은 이 파일을 부르지 않는다', () => {
+  const lines = fs.readFileSync(path.join(__dirname, '..', 'main.cjs'), 'utf8').split('\n').filter(line => line.includes("require('./beta.cjs')"))
+  assert.equal(lines.length, 1); assert.match(lines[0], /if \(app\.isPackaged\) try \{ beta = require/)
+})
+
 test('정식 판 묶음에는 이 파일이 들지 않는다', () => {
   const files = /^files: (.*)$/m.exec(fs.readFileSync(path.join(__dirname, '..', 'installer.yml'), 'utf8'))[1]
   assert.ok(files.includes("'!app/beta.cjs'"))
   assert.ok(!/^files:/m.test(fs.readFileSync(path.join(__dirname, '..', 'store.yml'), 'utf8')))
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'store-beta.yml'), 'utf8'), /^files: \[app\/beta\.cjs[,\]]/m)
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'installer-beta.yml'), 'utf8'), /^files: \[app\/beta\.cjs, 'app\/beta\/\*\*'\]/m)
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'installer-beta.yml'), 'utf8'), /^files: \[app\/beta\.cjs\]/m)
 })
 
 test('정식 판으로 켜면 베타 사용 기록과 임시 파일만 지운다', t => {

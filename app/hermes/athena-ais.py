@@ -32,8 +32,11 @@ def rows() -> list[dict]:
             continue
         known = PROVIDER_REGISTRY.get(pid)
         how, base = getattr(known, "auth_type", "") or "", getattr(known, "inference_base_url", "") or ""
+        # AWS Bedrock 과 Google Vertex 는 이 PC의 클라우드 계정으로 일하는데, 그 부품(boto3, google-auth)이 설치본에 없어 연결되지 않는다
+        if how in ("aws_sdk", "vertex"):
+            continue
         env = getattr(known, "base_url_env_var", "") or ""
-        kind = "login" if how.startswith("oauth") else "pc" if how in ("aws_sdk", "vertex") else "key"
+        kind = "login" if how.startswith("oauth") else "key"
         # 주소가 정해져 있지 않거나 이 PC를 가리키는 곳은 주소도 묻는다. 이 PC에서 도는 것은 키가 없어도 된다
         ask = "" if kind != "key" or not env else "need" if not base else "may" if local(base) else ""
         out.append({"id": pid, "name": p["label"], "kind": kind, "on": bool(p["authenticated"]),

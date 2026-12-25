@@ -9,16 +9,16 @@ import io
 import re
 import zipfile
 from copy import deepcopy
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from html import escape
 
 from lxml import etree
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.styles.colors import COLOR_INDEX
-from openpyxl.styles.numbers import is_date_format
+from openpyxl.styles.numbers import is_date_format, is_datetime, is_timedelta_format
 from openpyxl.utils import coordinate_to_tuple, get_column_letter, quote_sheetname, range_boundaries
-from openpyxl.utils.datetime import to_excel
+from openpyxl.utils.datetime import from_excel, to_excel
 
 import calc
 import cells
@@ -27,15 +27,36 @@ from edit import EditError
 ROWS, COLUMNS = 600, 60  # 한 시트에서 보여 주는 줄과 칸
 
 
-def plain(value) -> str:
-    """칸의 값이나 수식을 글로. 날짜만 있으면 시각은 뺀다."""
+def plain(value, style: str = "") -> str:
+    """칸의 값이나 수식을 글로. 날짜만 있으면 시각은 뺀다. 엑셀의 고치는 칸처럼 시각은 10:00, 표시 형식(style)이 %인 수는 20%로 적는다."""
     if value is None:
         return ""
     if isinstance(value, datetime) and value.time() == time():
         return value.date().isoformat()
+    if isinstance(value, (datetime, time)):
+        return value.isoformat(*[" "] * isinstance(value, datetime), timespec="seconds" if value.second else "minutes")
+    if isinstance(value, timedelta):  # 누적 시간은 엑셀에 보이는 대로 26:30
+        minutes, seconds = divmod(round(value.total_seconds()), 60)
+        return f"{minutes // 60}:{minutes % 60:02}" + (f":{seconds:02}" if seconds else "")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"{value * 100:.12g}%" if _percent(style) else f"{value:.15g}" if isinstance(value, float) else str(value)
     if isinstance(value, str) and value.startswith("="):
         return value.replace("_xlfn.", "")
     return str(getattr(value, "text", value) or "") if not isinstance(value, (str, int, float, datetime, date, time)) else str(value)
+
+
+def dated(value, cell):
+    """수식을 계산한 수를 칸의 표시 형식대로 날짜나 시간으로. 빈칸만 읽어 0이 된 날짜는 수로 둔다."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not is_date_format(cell.number_format) or value < 1 and is_datetime(cell.number_format) == "date":
+        return value
+    try:
+        return from_excel(value, cell.parent.parent.epoch, is_timedelta_format(cell.number_format))
+    except (ValueError, OverflowError):  # 날짜가 될 수 없는 수
+        return value
+
+
+def _percent(style: str) -> bool:
+    return "%" in (style or "") and "%" in re.sub(r'"[^"]*"|\\.', "", style)
 
 
 def read(data: bytes) -> dict[str, str]:
@@ -50,7 +71,7 @@ def _spots(book) -> dict[str, str]:
         far = [cell for (r, c), cell in sorted(sheet._cells.items()) if (r > ROWS or c > COLUMNS) and cell.value is not None]
         for cell in near + far:
             if not isinstance(cell, MergedCell):
-                spots[f"{n}!{cell.coordinate}"] = plain(cell.value)
+                spots[f"{n}!{cell.coordinate}"] = plain(cell.value, cell.number_format)
     return spots
 
 
@@ -68,7 +89,7 @@ def snapshot(data: bytes, *, formula_ranges: dict | None = None) -> dict[str, di
             if cell.value is None or isinstance(cell, MergedCell):
                 continue
             ref, kind = cell.coordinate, cell.data_type
-            text = raw = plain(cell.value)
+            text = raw = plain(cell.value, cell.number_format)
             if ref in formulas:
                 kind, result = "f", formulas[ref]
                 if cell.data_type == "f":
@@ -78,26 +99,75 @@ def snapshot(data: bytes, *, formula_ranges: dict | None = None) -> dict[str, di
                 else:
                     if isinstance(result, float) and result.is_integer():
                         result = int(result)
-                    text = f"{result:,}" if type(result) is int and "," in cell.number_format else plain(result)
+                    text = f"{result:,}" if type(result) is int and "," in cell.number_format else plain(dated(result, cell), cell.number_format)
             seen[ref] = {"type": kind, "raw": raw, "text": text}
+            if text != "계산 불가":  # text는 고칠 때 견주는 글이라, 미리보기에 보이는 글은 따로 적는다
+                seen[ref]["shown"] = calc.show(result if ref in formulas else cell.value, cell.number_format) or text
     return found
 
 
-def _value(before, text: str):
-    """고친 글을 칸의 값으로. 숫자이던 칸은 숫자로, 날짜이던 칸은 날짜로 둔다."""
-    from office import _value as allowed
+def days(book) -> dict[str, dict[str, str]]:
+    """날짜를 계산하는데 모양을 정하지 않은 수식 칸과, 줄 표시 형식. 엑셀은 이런 칸을 46448 같은 수로 보인다."""
+    return {title: {ref: "yyyy-mm-dd hh:mm" if isinstance(value, datetime) and value.time() != time() else "yyyy-mm-dd" for ref, value in made.items()
+                    if book[title][ref].number_format == "General" and (isinstance(value, datetime) or isinstance(value, float) and DAYS.fullmatch(book[title][ref].value))}
+            for title, made in calc.values(book).items()}
+
+
+DAYS = re.compile(r"=(?:EDATE|EOMONTH|WORKDAY)\((?:[^()]|\([^()]*\))*\)", re.I)  # 계산기가 날짜가 아니라 수로 돌려주는 함수
+
+
+DAY = re.compile(r"(?:(\d{4})\s*[-./년]\s*)?(\d{1,2})\s*[-./월]\s*(\d{1,2})(?:\s*[일.])?")
+NUMBER = re.compile(r"([-+]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?)\s*(%|원)?")
+CLOCK = re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}))?")
+
+
+def _when(cell, text: str):
+    """날짜와 시각 칸에 적은 글을 엑셀의 날짜 수로. 연도를 적지 않으면 앞 값의 연도로, 시각만 적으면 앞 값의 날짜로 둔다. 칸에 보이지 않을 날짜나 시각이면 글로 두려고 None을 준다."""
+    if is_timedelta_format(cell.number_format):  # 누적 시간은 24시간을 넘는다
+        length = re.fullmatch(r"(\d+):([0-5]\d)(?::([0-5]\d))?", text)
+        return length and to_excel(timedelta(**{unit: int(n or 0) for unit, n in zip(("hours", "minutes", "seconds"), length.groups())}))
+    day = DAY.match(text)
+    clock = CLOCK.fullmatch(text[day.end() if day else 0:].strip())
+    if not (day or clock) or day and not clock and text[day.end():].strip():
+        return None
+    was, shows = cell.value if isinstance(cell.value, datetime) else None, is_datetime(cell.number_format) or "datetime"
+    try:
+        at = time(*(int(n or 0) for n in clock.groups())) if clock else time()
+        if day and "date" not in shows or at != time() and "time" not in shows:
+            return None
+        if not day and was is None:
+            return to_excel(at)
+        on = date(int(day[1] or (was or datetime.now()).year), int(day[2]), int(day[3])) if day else was.date()
+    except ValueError:
+        raise EditError("없는 날짜나 시각입니다. 2027-04-09나 10:30처럼 적어 주세요.") from None
+    return to_excel(datetime.combine(on, at), cell.parent.parent.epoch)
+
+
+def typed(cell, text: str):
+    """고친 글을 칸의 값으로. 숫자이던 칸은 숫자로, 날짜나 시각이던 칸은 날짜나 시각으로 둔다."""
+    before, bare = cell.value, text.strip()
+    if isinstance(before, str) and not before.startswith("=") and not NUMBER.fullmatch(before.strip()):
+        before = None  # "결시"나 "미정"이던 칸은 빈칸처럼 본다. 수로 읽히는 글은 학번처럼 일부러 글로 둔 것이다
     if text == "":
         return None
     if text.startswith("="):
+        from office import _value as allowed  # 도구 서버까지 딸려 와 0.5초쯤 든다. 수식일 때만 부른다
         return allowed(text)
-    if isinstance(before, (datetime, date)) and (day := re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?: 00:00:00)?", text)):
-        return to_excel(datetime(*map(int, day.groups())))
+    if (isinstance(before, (datetime, date, time, timedelta)) or before is None and is_date_format(cell.number_format)) and (when := _when(cell, bare)) is not None:
+        return when
     if before is None or isinstance(before, (int, float)) and not isinstance(before, bool) or isinstance(before, str) and before.startswith("="):
-        number = re.fullmatch(r"([-+]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?)(%?)", text.strip())
-        if number and not re.match(r"[-+]?0\d", text.strip()):  # 010처럼 0으로 시작하면 글이다
-            bare = number[1].replace(",", "")
-            value = float(bare) if "." in bare or number[2] else int(bare)
-            return round(value / 100, 12) if number[2] else value
+        number = NUMBER.fullmatch(bare)
+        # 010처럼 0으로 시작하거나 +82로 시작하는 전화, 엑셀이 끝자리를 잃는 긴 번호는 글이다.
+        # 빈칸에는 계좌처럼 긴 번호가 올 수도 있고, 글로 정해 둔 칸(@)과 수를 적으면 엉뚱한 날짜로 보이는 날짜 칸도 있다
+        if number and not re.match(r"[-+]?0\d|\+\d{9}|\d{16}", bare) and not (before is None and (number[2] == "원" or cell.number_format == "@" or is_date_format(cell.number_format) or re.match(r"\+|\d{12}", bare))):
+            digits = number[1].replace(",", "")
+            value = float(digits) if "." in digits else int(digits)
+            # %로 보이는 칸은 25라고만 적어도 25%다. 1보다 작은 수는 엑셀처럼 값 그대로 본다.
+            value = round(value / 100, 12) if number[2] == "%" or not number[2] and _percent(cell.number_format) and abs(value) >= 1 else value
+            # 모양을 정하지 않은 칸은 엑셀처럼 적은 모양대로 보이게 한다
+            point = ".00" if "." in digits else ""
+            style = f"0{point}%" if number[2] == "%" else f"#,##0{point}" if "," in number[1] else "0." + "0" * len(digits.split(".")[1]) if "." in digits and digits[-1] == "0" else ""
+            return cells.Constant(value, "n", style) if style and cell.number_format == "General" else value
     return text
 
 
@@ -128,8 +198,8 @@ def _direct_cell(book, spot):
 def direct_value(data: bytes, spot: str, text: str) -> str:
     cell = _direct_cell(load_workbook(io.BytesIO(data)), spot)
     if _formula(cell) or text.startswith("="):
-        raise EditError("수식 칸은 직접 고칠 수 없습니다. 말로 시켜 주세요.")
-    return plain(cell.value)
+        raise EditError("수식은 직접 적거나 고칠 수 없습니다. 말로 시켜 주세요.")
+    return plain(cell.value, cell.number_format)
 
 
 def check_row_shift_safe(sheet, root, parts, workbook, rows, *, delete=False):
@@ -141,11 +211,12 @@ def check_row_shift_safe(sheet, root, parts, workbook, rows, *, delete=False):
     # 다른 시트의 수식도 움직이는 행을 가리킬 수 있다.
     if any(c.data_type == "f" for tab in sheet.parent.worksheets for c in tab._cells.values()):
         raise EditError("수식이 있는 파일은 줄을 바로 고칠 수 없습니다. 엑셀에서 고쳐 주세요.")
-    references = ("autoFilter", "tableParts", "dataValidations", "conditionalFormatting", "hyperlinks",
-                  "drawing", "legacyDrawing", "rowBreaks", "extLst")
-    if (any(root.find(cells.MAIN + tag) is not None for tag in references)
-            or next(cells._xml(parts[workbook]).iter(cells.MAIN + "definedName"), None) is not None):
-        raise EditError("줄을 옮기면 범위나 개체가 어긋날 수 있습니다. 엑셀에서 고쳐 주세요.")
+    names = {"autoFilter": "자동 필터", "tableParts": "표로 만든 범위", "dataValidations": "고르기 목록이나 입력 제한", "conditionalFormatting": "조건부 서식", "hyperlinks": "링크",
+             "drawing": "그림이나 도형, 차트", "legacyDrawing": "메모", "rowBreaks": "쪽 나누기", "extLst": "엑셀의 확장 기능",
+             "Print_Area": "인쇄 영역", "Print_Titles": "인쇄 제목", "_FilterDatabase": "자동 필터"}
+    found = [tag for tag in names if root.find(cells.MAIN + tag) is not None] + [n.get("name").removeprefix("_xlnm.") for n in cells._xml(parts[workbook]).iter(cells.MAIN + "definedName")]
+    if found:
+        raise EditError(f"줄을 옮기면 범위나 개체가 어긋날 수 있습니다({', '.join(dict.fromkeys(names.get(tag, '이름을 붙인 범위') for tag in found))}). 그것을 빼거나 엑셀에서 고쳐 주세요.")
     # 다른 시트의 차트·목록·조건부 서식은 셀 수식에 잡히지 않는다. 불연속 범위의 각 참조를
     # 원본 XML에서 찾아 openpyxl이 읽지 못한 차트도 검사한다.
     title, quoted = re.escape(sheet.title), re.escape(quote_sheetname(sheet.title))
@@ -238,13 +309,13 @@ def _move_row(row, number):
         cell.set("r", cell.get("r").rstrip("0123456789") + str(number))
 
 
-def _restore(previous, cell, after: str) -> cells.Constant:
+def _restore(previous, cell, ref: str, after: str) -> cells.Constant:
     name = cell.parent.title
     if name not in previous.sheetnames:
-        raise EditError("이전 판에 같은 이름의 시트가 없습니다.")
-    old = previous[name][cell.coordinate]
-    if isinstance(old, MergedCell) or plain(old.value) != after:
-        raise EditError("이전 판의 칸이 다릅니다. 다시 읽어 주세요.")
+        raise EditError("이전 버전에 같은 이름의 시트가 없습니다.")
+    old = previous[name][ref]
+    if isinstance(old, MergedCell) or plain(old.value, old.number_format) != after:
+        raise EditError("이전 버전과 칸이 달라 되돌리지 못했습니다. 문서를 다시 열어 주세요.")
     if _formula(old) or _formula(cell):
         raise EditError("수식 칸은 하나씩 되돌릴 수 없습니다.")
     value, code = old.value, None
@@ -261,25 +332,29 @@ def change(data: bytes, edits: list[dict], allow_formula: bool = False, *, resto
            changed: list[dict] | None = None) -> bytes:
     book, wanted = load_workbook(io.BytesIO(data)), {}
     previous = load_workbook(io.BytesIO(restore)) if restore is not None else None
+    source = {}
     for edit in edits:
         place = re.fullmatch(r"(\d+)!([A-Z]{1,3}[1-9]\d{0,6})", edit["spot"])
         if not place or int(place[1]) >= len(book.worksheets):
             raise EditError(f"{edit['spot']} 자리가 없습니다.")
         sheet = book.worksheets[int(place[1])]
         cell = sheet[place[2]]
-        if isinstance(cell, MergedCell) or plain(cell.value) != edit["before"]:
+        if isinstance(cell, MergedCell) or plain(cell.value, cell.number_format) != edit["before"]:
             raise EditError(f"{edit['spot']} 자리의 글이 다릅니다. 다시 읽어 주세요.")
         try:
             if previous is not None:
-                value = _restore(previous, cell, edit["after"])
+                source[sheet.title, place[2]] = ref = (edit.get("was") or edit["spot"]).split("!")[1]  # 줄이 밀렸으면 앞 판에서는 다른 칸이다
+                value = _restore(previous, cell, ref, edit["after"])
             else:
-                value = _value(cell.value, edit["after"])
+                value = typed(cell, edit["after"])
                 cells.protect(cell, value, edit.get("allow_formula", allow_formula))
             wanted.setdefault(sheet.title, {})[place[2]] = value
             if changed is not None:
                 item = {k: edit[k] for k in ("spot", "before", "after")}
                 if cell.data_type == "f" or isinstance(value, str) and value.startswith("="):
                     item["revertable"] = False
+                if cell.data_type in ("n", "d") and cell.value is not None and value and isinstance(value, str) and not value.startswith("="):
+                    item["loose"] = True  # 수이던 칸에 글이 들어가 이 칸을 쓰는 계산이 어긋난다
                 changed.append(item)
         except ValueError as error:
             raise EditError(str(error)) from None
@@ -289,9 +364,9 @@ def change(data: bytes, edits: list[dict], allow_formula: bool = False, *, resto
     if previous is not None:
         for name, refs in wanted.items():
             for ref in refs:
-                old, new = previous[name][ref], saved[name][ref]
+                old, new = previous[name][source[name, ref]], saved[name][ref]
                 if old.value != new.value or old.value is not None and old.data_type != new.data_type:
-                    raise EditError("이전 판의 값과 자료형을 지킬 수 없어 저장하지 않았습니다.")
+                    raise EditError("이전 버전의 값을 그대로 되살릴 수 없어 저장하지 않았습니다.")
     spots = {e["spot"] for e in edits}
     if {k: v for k, v in _spots(saved).items() if k not in spots and v} != {k: v for k, v in before.items() if k not in spots and v}:
         raise EditError("다른 칸까지 바뀌어 저장하지 않았습니다.")
@@ -300,8 +375,13 @@ def change(data: bytes, edits: list[dict], allow_formula: bool = False, *, resto
 
 def values(data: bytes, book) -> tuple[dict[str, dict], dict[str, dict]]:
     """수식 칸의 (직접 계산한 값, 파일에 저장된 값). 직접 계산하지 못한 칸은 앞에서 None이다. 저장된 값은 낡았을 수 있다."""
-    saved, made = load_workbook(io.BytesIO(data), data_only=True), calc.values(book)
-    return made, {title: {ref: saved[title][ref].value for ref in found} for title, found in made.items()}
+    made = calc.values(book)
+    return made, _saved(data, made)
+
+
+def _saved(data: bytes, made: dict) -> dict[str, dict]:
+    saved = load_workbook(io.BytesIO(data), data_only=True)
+    return {title: {ref: saved[title][ref].value for ref in found} for title, found in made.items()}
 
 
 def unsure(made: dict, saved: dict) -> dict[str, dict]:
@@ -374,12 +454,12 @@ def _edges(sheet, span, theme) -> str:
     return css
 
 
-CSS = """body{margin:0;padding:12px;background:#e9eae7;color:#1f2328}nav{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}
-nav button{font:13px '맑은 고딕',sans-serif;border:0;border-radius:7px;padding:5px 12px;background:none;color:#50565e;cursor:pointer}nav button[aria-current=true]{background:#fff;color:#1f2328;font-weight:600}
+CSS = """body{margin:0;padding:12px;background:#e9eae7;color:#1f2328;min-width:max-content}nav{position:sticky;left:12px;top:0;z-index:2;background:#e9eae7;display:flex;overflow-x:auto;gap:4px;width:fit-content;max-width:calc(100vw / var(--zoom,1) - 24px);margin:0 0 8px}
+nav button{flex:none;white-space:nowrap;font:13px '맑은 고딕',sans-serif;border:0;border-radius:7px;padding:5px 12px;background:none;color:#50565e;cursor:pointer}nav button[aria-current=true]{background:#fff;color:#1f2328;font-weight:600}
 .paper{width:max-content;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.18)}table{border-collapse:collapse;table-layout:fixed}
-td,th{box-sizing:border-box;border:1px solid #e4e5e2;padding:1px 3px;line-height:1.25;overflow:hidden;white-space:pre}td.w{white-space:pre-wrap;word-break:break-all;overflow-wrap:anywhere}td.o{overflow:visible}
+td,th{box-sizing:border-box;border:1px solid #e4e5e2;padding:1px 3px;line-height:1.25;overflow:hidden;white-space:pre}td.w{white-space:pre-wrap;word-break:break-all;overflow-wrap:anywhere}td.o{overflow:visible}.r{overflow:hidden;pointer-events:none}
 th{background:#f4f4f2;color:#7b818a;font:11px '맑은 고딕',sans-serif;text-align:center}td i{color:#8a6100;font-style:normal;font-size:11px}
-.note{font:13px/1.6 '맑은 고딕',sans-serif;color:#50565e;margin:0 0 8px}"""
+.note{max-width:calc(100vw / var(--zoom,1) - 24px);font:13px/1.6 '맑은 고딕',sans-serif;color:#50565e;margin:0 0 8px}"""
 
 
 def _sheet(n: int, sheet, results: dict, saved: dict, theme) -> tuple[str, bool]:
@@ -416,21 +496,32 @@ def _sheet(n: int, sheet, results: dict, saved: dict, theme) -> tuple[str, bool]
             if number and span[1] == span[3]:  # 잘린 숫자는 다른 수로 읽힌다. 엑셀은 ####로 보이지만 여기서는 열을 넓힌다.
                 wide[c] = max(wide[c], round(len(text) * (cell.font.sz or 11) * (.82 if cell.font.b else .78) + 8))
             # 엑셀은 줄바꿈을 정하지 않은 긴 글을 옆 빈칸 위로 넘겨 보여 준다.
-            beside = sheet._cells.get((r, span[3] + 1))
-            kind = "w" if cell.alignment.wrap_text or "\n" in text else "o" if text and not number and (beside is None or beside.value is None) and (r, span[3] + 1) not in covered else ""
-            area = "".join(f' {k}="{v}"' for k, v in (("rowspan", sum(span[0] <= x <= span[2] for x in lines)), ("colspan", sum(span[1] <= x <= span[3] for x in columns))) if v > 1)
+            kind = "w" if cell.alignment.wrap_text or "\n" in text else ""
+            if text and not number and not kind:
+                side = cell.alignment.horizontal
+                step, x, room = (-1, c - 1, []) if side == "right" else (1, span[3] + 1, [])
+                across = side == "centerContinuous" and x <= columns[-1] and sheet.cell(r, x).alignment.horizontal == side
+                while 0 < x <= columns[-1] and (r, x) not in covered and sheet.cell(r, x).value is None and (not across or sheet.cell(r, x).alignment.horizontal == side):
+                    room, x = [*room, x], x + step
+                kind = "o" if room or x > columns[-1] else ""
+                if room and (x <= columns[-1] or across):  # 다음 값 앞에서 자른다. 열의 너비는 줄을 다 본 뒤에 정해지므로 열 번호만 적어 둔다
+                    wider = f"\x02{','.join(map(str, room))}\x02"
+                    text = f'<div class="r" style="margin-{"left" if step < 0 else "right"}:-{wider}{"" if step < 0 or across else f";padding-right:{wider}"}">{text}</div>'
+            area = "" if (r, c) not in spans else "".join(f' {k}="{v}"' for k, v in (("rowspan", sum(span[0] <= x <= span[2] for x in lines)), ("colspan", sum(span[1] <= x <= span[3] for x in columns))) if v > 1)
             title = f' title="{escape(plain(value))}"' if formula else ""
             out.append(f'<td data-spot="{n}!{cell.coordinate}"{f" class={kind}" if kind else ""}{area}{title} style="{_look(cell, theme, number)}{_edges(sheet, span, theme)}">{text}</td>')
         shown.append(f'<tr style="height:{tall:g}pt">{"".join(out)}</tr>')
+    body = re.sub("\x02(.*?)\x02", lambda m: f"{sum(wide.get(int(x), 0) for x in m[1].split(','))}px", "".join(shown))
     head = "".join(f"<th>{get_column_letter(c)}</th>" for c in columns)
     cols = "<col style=width:38px>" + "".join(f'<col style="width:{wide[c]}px">' for c in columns)
-    return f'<table style="width:{38 + sum(wide.values())}px"><colgroup>{cols}</colgroup><tr><th></th>{head}</tr>{"".join(shown)}</table>', cut
+    return f'<table style="width:{38 + sum(wide.values())}px"><colgroup>{cols}</colgroup><tr><th></th>{head}</tr>{body}</table>', cut
 
 
-def render(data: bytes) -> str:
-    book = load_workbook(io.BytesIO(data))
-    (results, saved), theme, notes = values(data, book), _theme(book), []
-    saved = unsure(results, saved)
+def render(data: bytes, book=None) -> str:
+    book = book or load_workbook(io.BytesIO(data))
+    results, theme, notes = calc.values(book), _theme(book), []
+    lost = any(value is None for found in results.values() for value in found.values())
+    saved = unsure(results, _saved(data, results)) if lost else {}  # 저장된 값은 계산하지 못한 칸이 있을 때만 읽는다
     if any(saved.values()):
         notes.append("'저장된 값'은 앱이 다시 계산하지 못해 파일에 적혀 있던 값을 보인 것입니다. 엑셀에서 열어 확인해 주세요.")
     with zipfile.ZipFile(io.BytesIO(data)) as file:

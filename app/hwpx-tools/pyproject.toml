@@ -4,8 +4,8 @@ version = "0.1.0"
 description = "python-hwpx-automation의 MCP 도구를 아테나의 일 폴더 안에서 띄우는 부품 자리. 앱의 문서 도구(mcp 2)와 MCP 판이 달라 따로 둔다."
 requires-python = ">=3.13,<3.14"
 dependencies = [
-    # 앱의 문서 엔진(app/engine)과 같은 판으로 맞춘다
-    "python-hwpx-automation[mcp]==8.3.3",
+    # 앱의 문서 엔진(app/engine)과 같은 판으로 맞춘다. xlsx는 메일머지가 엑셀 명단을 읽는 데 쓴다
+    "python-hwpx-automation[mcp,xlsx]==8.3.3",
     "python-hwpx==7.4.0",
 ]
 

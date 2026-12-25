@@ -32,8 +32,8 @@ const page = (title, body, status = 200) => new Response(`<!doctype html><html l
 <nav><a href="/">개인정보 처리방침</a> · <a href="/tell">문의와 신고</a></nav>
 ${body}</html>`, {status, headers: {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff'}})
 
-const form = (note = '', {kind, text = '', reply = ''} = {}) => page('아테나에 문의하거나 알리기', `<h1>문의와 신고</h1>
-<p>아테나에 대한 문의, AI가 만든 글이 부적절하거나 해롭다는 신고, 불편한 점을 적어 보내는 곳입니다.</p>
+const form = (note = '', {kind, text = '', reply = ''} = {}) => page('아테나 에이전트에 문의하거나 알리기', `<h1>문의와 신고</h1>
+<p>아테나 에이전트에 대한 문의, AI가 만든 글이 부적절하거나 해롭다는 신고, 불편한 점을 적어 보내는 곳입니다.</p>
 <p><b>이 화면에는 자동 개인정보 가리기가 적용되지 않으므로 학생의 실제 이름이나 연락처, 문서의 내용은 적지 말아 주세요.</b></p>
 <p>저장하는 것은 고른 종류, 적은 글, 받은 날짜, 그리고 적었을 때만 메일 주소입니다. 메일 주소는 답을 드리는 데만 쓰고 적지 않아도 보낼 수 있습니다. 접속 주소(IP)와 받은 시각은 저장하지 않습니다. 일을 마치면 지우고, 늦어도 ${KEEP}일 뒤에는 저절로 지워집니다. 먼저 지워 달라는 요청도 여기에 적어 보내면 됩니다.</p>
 ${note ? `<p><b>${esc(note)}</b></p>` : ''}
@@ -97,7 +97,7 @@ export default {
   },
   async fetch(request, env) {
     const {pathname, searchParams} = new URL(request.url)
-    if (request.method === 'GET' && pathname === '/') return page('아테나 개인정보 처리방침', show(policy))
+    if (request.method === 'GET' && pathname === '/') return page('아테나 에이전트 개인정보 처리방침', show(policy))
     if (request.method === 'GET' && pathname === '/tell') return form()
     // 받은 글 보기. 주소가 아니라 머리말의 열쇠로 연다.
     if (request.method === 'GET' && pathname === '/notes') {

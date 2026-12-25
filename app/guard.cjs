@@ -2,11 +2,14 @@
 const {spawn} = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
-const {ENGINE, PYTHON, WorkError, hash, document} = require('./document.cjs')
+const {textual} = require('./intake.cjs')
+const {ENGINE, PYTHON, WorkError, hash, hashOf, patient, read, load, document} = require('./document.cjs')
 
-const failure = (code = -32008) => Object.assign(new WorkError(code === -32006
+// sending: AI에 보내려던 것인지. 보내기 전 살피기나 AI가 답한 뒤의 되돌리기에서는 보내지 않았다고 하지 않는다.
+const failure = (code = -32008, sending = true) => Object.assign(new WorkError(code === -32006
   ? '살펴본 뒤에 자료나 이 일이 바뀌었습니다. 다시 확인해 주세요.'
-  : '개인정보를 확인할 수 없어 보내지 않았습니다. 자료를 살펴보고 다시 시도해 주세요.'), {guard: true, code})
+  : `개인정보를 ${sending ? '확인할 수 없어 보내지 않았습니다' : '확인하지 못했습니다'}. 자료를 살펴보고 다시 시도해 주세요.`), {guard: true, code})
+const NO_ROSTER = '학생 명단 파일이 깨져 이름을 가릴 수 없어 보내지 않았습니다. "학생 명단"에서 명단을 다시 넣어 주세요.'
 const hold = (child, on) => { for (const part of [child, child.stdin, child.stdout]) part[on ? 'ref' : 'unref']?.() }
 // 앱 안의 필드명은 보내지 않는다. 답은 요청 때의 차례로 다시 맞춘다.
 const encode = texts => Object.fromEntries(Object.values(texts).map((text, n) => ['t' + n, text]))
@@ -37,15 +40,17 @@ function tally(added, literalKind) {
 }
 
 class Guard {
-  constructor(root, {athena = true, underlineTimeout = 15000, command, invalidate = () => {}} = {}) {
+  constructor(root, {athena = true, underlineTimeout = 15000, command, invalidate = () => {}, torn = () => ''} = {}) {
     this.command = command
     this.invalidate = invalidate
+    this.torn = torn // 이름표가 깨진 일의 번호 → 교사에게 할 말
     this.literalKind = null
     this.athena = athena
     this.underlineTimeout = underlineTimeout
     this.root = root
     this.lines = new Map() // 일마다 마지막 차례
     this.active = new Set() // 아직 끝나지 않은 모든 차례
+    this.busy = new Set() // 그 가운데 지금 하는 것. 어느 일의 것인지 적는다
     this.whole = Promise.resolve() // 혼자 해야 하는 일(명단 바꾸기, 끄기)의 마지막 차례
     this.mark = this.asked = null // 가리개가 배운 명단과, 배우라고 줄 세운 명단
     this.waiting = new Map() // 보낸 요청 번호 → 답을 받을 곳
@@ -56,13 +61,16 @@ class Guard {
 
   async #start(reading) {
     const home = path.join(this.root, '..', '가리개')
+    // 도중에 꺼진 가리개가 남긴 임시 자리에는 실제 이름이 있다
+    if (fs.existsSync(home)) for (const name of fs.readdirSync(home)) if (/^(draft-|tmp)/.test(name)) try { fs.rmSync(path.join(home, name), {recursive: true, force: true}) } catch (error) { console.error(error) }
+    load(path.join(home, 'teach.json'), null) // 깨졌으면 치운다. 여기에 든 것은 켤 때마다 다시 알려 주는 명단의 자리뿐이다
     const [program, ...args] = this.command || [PYTHON, '-B', path.join(ENGINE, 'guard.py'), '--home', home, ...(this.athena ? ['--athena-root', this.root] : [])]
     const child = this.child = spawn(program, args, {windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']})
     this.opened = new Set()
     this.ignored = new Set() // 이번 프로세스에서 기한이 지난 밑줄 요청
     this.mark = this.mark ? 'pending' : null // 이전 명단은 다시 가르치거나 해제할 때까지 미확인
     let buffer = ''
-    const lost = () => {
+    const lost = this.lost = () => {
       if (this.child !== child) return
       this.child = null
       child.kill()
@@ -105,16 +113,20 @@ class Guard {
   #files(files) {
     if (!files.length) return
     this.#need('files')
-    if (files.some(f => !this.formats.has(path.extname(f.path).toLowerCase()))) throw failure(-32004)
+    if (files.some(f => !this.takes(f.path))) throw failure(-32004)
     return files
   }
+  // 이 가리개가 가릴 수 있는 파일인지. 아테나의 가리개는 모르는 확장자도 내용이 글이면 가린다.
+  takes(file) { return this.formats.has(path.extname(file).toLowerCase()) || this.extensions.has('athena/text@1') && textual(file) }
   #require(method) {
     const messages = {
       table: '이 가리개에서는 가린 표의 줄을 정렬하거나 학번을 나눌 수 없습니다.',
       legacy: '이 가리개에서는 옛 이름표를 옮길 수 없습니다.',
       export: '이 가리개에서는 다른 PC로 이름표를 내보낼 수 없습니다.',
       copy: '이 가리개에서는 이름표를 새 일로 옮길 수 없습니다.',
-      mask: '양식 설정의 개인정보를 보호할 수 없어 보내지 않았습니다.'
+      mask: '양식 설정의 개인정보를 보호할 수 없어 보내지 않았습니다.',
+      swap: '이 가리개에서는 다른 교사의 이름을 가릴 수 없어 시간표를 견주지 않았습니다.',
+      free: '이 가리개에서는 이미 가려 보낸 이름을 풀 수 없습니다.'
     }
     if (!Object.hasOwn(messages, method)) throw failure()
     if (!this.extensions.has('athena/' + method + '@1'))
@@ -139,18 +151,29 @@ class Guard {
         clearTimeout(timer)
         this.waiting.delete(id)
         // 답을 잃으면 다음 성공의 added가 비어도 이전 검사를 재사용할 수 없다.
-        if ((method === 'commit' || method === 'mask' && !params.draft) && (!reply || reply.result?.added?.length))
+        if ((method === 'commit' || method === 'athena/swap' || method === 'mask' && !params.draft) && (!reply || reply.result?.added?.length))
           this.invalidate(params.scope, !reply)
-        if (!reply || reply.error || !reply.result || typeof reply.result !== 'object') reject(failure(reply?.error?.code))
+        if (!reply || reply.error || !reply.result || typeof reply.result !== 'object') reject(reply?.error?.code === -32008 && this.#torn(params) || failure(reply?.error?.code, params.draft !== true))
         else resolve(reply.result)
       })
       child.stdin.write(line)
     })
   }
+  // 이름표가 깨진 일이 있어 가리지 못했으면 어느 일인지와 풀 길을 말한다. 일의 제목에는 이름이 있을 수 있다. 오류의 글은 도구를 거쳐 AI에게도 가므로 제목은 교사에게 보일 때만 쓰는 torn에 둔다(document.cjs의 reason).
+  #torn({scope, known = []}) {
+    try {
+      const id = [scope, ...known].find(id => { try { JSON.parse(read(path.join(this.root, '..', '가리개', 'scopes', hashOf(id), 'book.json')) ?? read(path.join(this.root, id, '이름표.json'))) } catch (error) { if (error instanceof SyntaxError) return true; throw error } })
+      return id && Object.assign(new WorkError('이름표 파일이 깨진 일이 있어 이름을 확인할 수 없어 멈췄습니다.'), {guard: true, torn: this.torn(id)})
+    } catch (error) { console.error(error) }
+  }
   // 긴 자료를 가리는 동안 다른 일의 짧은 확인이 기다리지 않게, 건드리는 일(scopes)이 겹칠 때만 줄을 세운다. null이면 혼자 한다.
   #line(scopes, job) {
     const before = scopes ? [this.whole, ...scopes.map(scope => this.lines.get(scope))] : [...this.active]
-    const turn = Promise.all(before).then(job), end = turn.catch(() => {}).then(() => {
+    const turn = Promise.all(before).then(async () => {
+      const now = {scope: scopes?.[0]}
+      this.busy.add(now)
+      try { return await job() } finally { this.busy.delete(now) }
+    }), end = turn.catch(() => {}).then(() => {
       this.active.delete(end)
       for (const scope of scopes || []) if (this.lines.get(scope) === end) this.lines.delete(scope)
       if (!this.active.size && !this.reading && this.child) hold(this.child, false)
@@ -162,7 +185,7 @@ class Guard {
   }
   #roster() {
     const file = path.join(this.root, '..', '학생 명단.json')
-    return fs.existsSync(file) ? {file, mark: hash(file)} : {file: '', mark: ''}
+    return fs.existsSync(file) ? {file, mark: patient(() => hash(file))} : {file: '', mark: ''}
   }
   async #on(reading = false) {
     if (this.child && !this.starting) hold(this.child, true)
@@ -175,9 +198,11 @@ class Guard {
     // 앱을 새로 켰을 때(mark가 null)는 전에 가르친 명단이 가리개에 남았을 수 있어 빈 명단도 알린다.
     if (file || this.mark || this.mark === null && this.features.has('teach')) {
       this.#need('teach')
+      const text = file && read(file)
+      if (file) try { JSON.parse(text) } catch { throw this.why = Object.assign(new WorkError(NO_ROSTER), {guard: true}) } // 까닭을 이미 적었으므로 번호를 붙이지 않는다. 번호가 있으면 부른 쪽이 보통 안내로 바꿔 적는다
       await this.#rpc('teach', {roster: file})
     }
-    this.mark = mark
+    this.mark = mark; this.why = null
   }
   // 명단이 바뀌었으면 배우는 차례를 먼저 세우고, 받은 순서대로 바로 줄을 세운다. 명단이 바뀌면 모든 일의 이름표가 달라지므로 다른 일이 없을 때 배운다.
   #run(scopes, job) {
@@ -190,7 +215,7 @@ class Guard {
     return this.#line(scopes, async () => {
       try { await this.#on() } catch (error) { this.asked = null; throw error }
       if (mark) this.#need('teach')
-      if (this.mark !== mark && this.mark !== this.#roster().mark) { this.asked = null; throw failure() } // 명단을 배우지 못한 채로는 가리지 않는다. 다음 요청은 다시 배우고 시작한다
+      if (this.mark !== mark && this.mark !== this.#roster().mark) { this.asked = null; throw this.why || failure() } // 명단을 배우지 못한 채로는 가리지 않는다. 다음 요청은 다시 배우고 시작한다
       return job()
     })
   }
@@ -208,6 +233,8 @@ class Guard {
       if (!this.active.size && this.child) hold(this.child, false)
     }
   }
+  // 멈춘 일의 계산을 그만둔다. 가리개는 하던 계산을 도중에 그만두지 못하므로 끄고, 다음 요청이 새로 켠다. 다른 일도 쓰고 있으면 끄지 않는다.
+  quit(scope) { if (this.busy.size && [...this.busy].every(now => now.scope === scope)) this.lost?.() }
   close() {
     return this.#line(null, () => {
       if (this.child) { this.child.stdin.end(); hold(this.child, false); this.child = null }
@@ -247,7 +274,7 @@ class Guard {
       return this.#rpc('athena/' + method, {...params, scope})
     })
   }
-  review(scope, draft) { return this.#call(scope, 'review', {draft}) }
+  review(scope, draft) { return this.#read(() => this.#call(scope, 'review', {draft})) }
   async commit(scope, draft) { const out = await this.#call(scope, 'commit', {draft}); return {...out, count: tally(out.added, this.literalKind)} }
   discard(scope, draft) { return this.#call(scope, 'discard', {draft}) }
   export(scopes, target) {
@@ -273,13 +300,18 @@ class Guard {
       this.old.delete(scope)
     })
   }
+  // 이름표를 바꾸지 않고 읽기만 하는 일. 그새 가리개가 꺼졌으면 새로 켜서 한 번 더 한다. AI의 답을 받은 뒤라면 답을 잃지 않는다.
+  async #read(job) {
+    try { return await job().catch(error => { if (!error.guard || this.child) throw error; return job() }) }
+    catch (error) { throw error.guard && error.code && error.code !== -32010 ? failure(error.code, false) : error }
+  }
   scan(texts, before = []) {
-    return this.#run([], async () => {
+    return this.#read(() => this.#run([], async () => {
       this.#need('scan')
       const out = await this.#rpc('scan', {texts, before})
       if (!Array.isArray(out.bad) || out.bad.some(n => !Number.isInteger(n) || n < 0 || n >= texts.length) || out.clean !== !out.bad.length) throw failure()
       return out
-    })
+    }))
   }
   async #check(scope, texts, files) {
     const keys = Object.keys(texts), values = Object.values(texts)
@@ -306,13 +338,18 @@ class Guard {
       return item
     })
   }
-  mask(scope, {texts = {}, files = [], known = [], hide = [], free = [], draft = false, marked = false, seen = false, reuse = null}) {
-    return this.#run([scope, ...known], async () => {
+  // apart: 다른 일이 긴 자료를 가리고 있어도 기다리지 않고, 그 일의 이름표를 지금 적힌 대로 읽는다. 읽는 사이 이름표가 바뀌거나 지워지면 실패하므로 부른 쪽이 줄을 서서 다시 한다.
+  // 양식을 먼저 가린 뒤 글이나 자료에서 새로 안 이름이 양식에도 있으면, 그 이름까지 아는 채로 한 번 더 가린다.
+  mask(scope, ask) { return this.#mask(scope, ask).catch(error => { if (!error.again) throw error; return this.#mask(scope, ask) }) }
+  #mask(scope, {texts = {}, files = [], known = [], hide = [], free = [], draft = false, marked = false, seen = false, reuse = null, apart = false}) {
+    const calm = apart && this.child ? known.filter(name => this.opened.has(name)) : []
+    return this.#run([scope, ...known.filter(name => !calm.includes(name))], async () => {
       const inputs = files.map(({name, path, folder}, n) => ({id: 'f' + n, name, path, out: folder}))
       this.#files(inputs)
       if (draft || free.length || files.some(f => f.form)) this.#need('review')
       if (known.length) this.#need('known')
-      for (const name of [scope, ...known]) await this.#open(name)
+      if (calm.some(name => !this.opened.has(name))) throw failure(-32003) // 그새 지운 일이다. 다시 만들지 않는다
+      for (const name of [scope, ...known]) if (!calm.includes(name)) await this.#open(name)
       const send = (batch, words, draft) => {
         const hints = {}
         if (this.features.has('hints')) Object.keys(words).forEach((key, n) => {
@@ -373,12 +410,14 @@ class Guard {
       } else {
         if (this.extensions.has('athena/local-status@1') && (batch.length || Object.keys(texts).length))
           local = (await this.#rpc('athena/local-status', {scope})).local
-        if ((inputs.length || Object.keys(texts).length) && !(await this.#check(scope, out.texts, [...made, ...copies].map(f => f.path))).clean) throw failure()
-        // 확정한 사본은 보낸 내용에 적기 위해 PC에서 직접 읽는다.
-        if (copies.length) {
-          const {shown} = await document({do: 'shown', files: copies.map(f => f.path)})
-          made.push(...copies.map((f, n) => ({...f, text: shown[n]})))
-        }
+        try {
+          if ((inputs.length || Object.keys(texts).length) && !(await this.#check(scope, out.texts, [...made, ...copies].map(f => f.path))).clean) throw Object.assign(failure(), {again: forms.length > 0 && added.length > 0})
+          // 확정한 사본은 보낸 내용에 적기 위해 PC에서 직접 읽는다.
+          if (copies.length) {
+            const {shown} = await document({do: 'shown', files: copies.map(f => f.path)})
+            made.push(...copies.map((f, n) => ({...f, text: shown[n]})))
+          }
+        } catch (error) { for (const f of [...made, ...copies]) fs.rmSync(f.path, {force: true}); throw error } // 결과 폴더에 남기면 AI가 만든 것으로 거둔다
       }
       const count = tally(added, this.literalKind)
       if (free.length && !Array.isArray(out.refused)) throw failure()
@@ -419,7 +458,8 @@ class Guard {
       } finally { fs.rmSync(room, {recursive: true, force: true}) }
     })
   }
-  async restore(scope, texts, files = []) {
+  restore(scope, texts, files = []) { return this.#read(() => this.#restore(scope, texts, files)) }
+  async #restore(scope, texts, files) {
     const made = [], rooms = []
     try {
       const inputs = scope && files.map(({path: from, target}, n) => {
@@ -446,4 +486,4 @@ class Guard {
   }
 }
 
-module.exports = {Guard, masked, tally, placeholder, given}
+module.exports = {NO_ROSTER, Guard, masked, tally, placeholder, given}

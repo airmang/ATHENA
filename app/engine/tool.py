@@ -7,7 +7,7 @@ import re
 from datetime import date, datetime, time
 from pathlib import Path
 
-# 앱도 같은 정책을 머리로 한 번 더 건다(main.cjs). 도구는 인터넷과 다른 파일에 닿지 못한다.
+# 앱도 같은 정책을 머리로 한 번 더 건다(main.cjs). 도구는 인터넷과 다른 파일에 닿지 못한다. 보호를 끈 일에서 인터넷을 쓴다고 적은 도구에만 넣지 않는다.
 CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'; webrtc 'block'"
 HEAD = '<script type="application/json" id="athena-tool">'
 OPEN, CLOSE = "</head><body>\n", "\n</body></html>\n"
@@ -19,11 +19,14 @@ PRIVATE = re.compile(
     r"|[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,63}(?![a-zA-Z0-9-])"
 )
 OUTSIDE = re.compile(r"""(?:src|href|action)\s*=\s*["']?\s*(?:[a-z]+:)?//|@import|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\b""", re.I)
+# 따옴표나 괄호, 등호 바로 뒤에서 시작하는 주소. 인터넷을 쓰는 도구에서도 열리지 않는다. SVG의 이름공간은 주소가 아니라 이름이다.
+PLAIN = re.compile(r"""["'`(=]\s*((?:http|ws)://(?!www\.w3\.org/)[\w\[$]|file:/)""", re.I)
+XMLNS = re.compile(r"""\bxmlns(?::[\w-]+)?\s*=\s*(["']).*?\1""", re.I)
 LIMIT, ROWS, COLUMNS = 400_000, 20_000, 80
 
 
-def build(name: str, body: str, about: str, uses: list[dict]) -> str:
-    """AI가 준 본문에 문서 틀을 씌운다. 거절할 까닭이 있으면 ValueError."""
+def build(name: str, body: str, about: str, uses: list[dict], internet: bool = False, may: bool = False) -> str:
+    """AI가 준 본문에 문서 틀을 씌운다. 거절할 까닭이 있으면 ValueError. internet: 인터넷을 쓰는 도구, may: 보호를 끈 일이라 쓸 수 있음"""
     body = USES.sub("", body)
     if not body.strip():
         raise ValueError("body가 비어 있습니다.")
@@ -37,10 +40,17 @@ def build(name: str, body: str, about: str, uses: list[dict]) -> str:
     if PRIVATE.search(body) or PRIVATE.search(about):
         raise ValueError("코드나 설명에 연락처나 개인정보를 직접 적지 마세요. 자료는 uses에 적고 athena.rows로 읽으세요.")
     found = OUTSIDE.search(body)
-    if found:
+    if found and not (internet and may):
+        if may:
+            raise ValueError(f"인터넷을 쓰는 도구({found[0].strip()})면 internet=true로 다시 만드세요.")
         raise ValueError(f"도구는 인터넷에 나가지 못합니다({found[0].strip()}). 밖의 스크립트, 글꼴, 그림, 링크, 서버 요청을 빼고 순수 HTML, CSS, JS로 만드세요.")
-    meta = json.dumps({"about": about.strip()[:200], "uses": uses}, ensure_ascii=False).replace("<", "\\u003c")
-    return (f'<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{CSP}">'
+    internet = internet and may
+    found = PLAIN.search(XMLNS.sub("", body)) if internet else None
+    if found:
+        raise ValueError(f"{found[1].split(':')[0]}: 주소는 열리지 않습니다. https 주소로 쓰세요(웹소켓은 wss).")
+    meta = json.dumps({"about": about.strip()[:200], "uses": uses, **({"internet": True} if internet else {})}, ensure_ascii=False).replace("<", "\\u003c")
+    policy = "" if internet else f'<meta http-equiv="Content-Security-Policy" content="{CSP}">'
+    return (f'<!doctype html>\n<html lang="ko"><head><meta charset="utf-8">{policy}'
             f"<title>{html.escape(name)}</title>\n{HEAD}{meta}</script>\n{OPEN}{body.strip()}{CLOSE}")
 
 
@@ -62,25 +72,33 @@ def body_of(text: str) -> str:
     return note + text[start + len(OPEN):end].strip() if 0 <= start < end else text
 
 
+def pick(names: list[str], sheet: str) -> None:
+    import edit
+    if sheet not in names:
+        raise edit.EditError(f"'{sheet}' 시트가 없습니다. 있는 시트: {', '.join(names)}")
+
+
 def rows(path: str, sheet: str = "") -> dict:
     """엑셀이나 csv의 줄을 실제 값 그대로. 도구에 건네므로 글, 숫자, 참거짓, 빈 칸만 남긴다."""
     def plain(value):
         if isinstance(value, (datetime, date, time)):
             text = value.isoformat()
             return text[:10] if isinstance(value, datetime) and text.endswith("T00:00:00") else text
-        return value if value is None or isinstance(value, (str, int, float, bool)) else str(value)
+        return value if value is None or isinstance(value, (str, int, float, bool)) else sheets.plain(value)
 
     import edit
+    import sheets
     file, out, left = Path(path), {}, ROWS
     if file.suffix.lower() == ".csv":
         import privacy
         grids = {file.stem: csv.reader(io.StringIO(privacy._decode(file.read_bytes())))}
     else:
         # 수식 칸은 앱의 미리보기와 같은 값으로 준다: 앱이 계산한 값, 계산하지 못했으면 파일에 저장된 값
-        import sheets
         from openpyxl import load_workbook
         data = file.read_bytes()
         book = load_workbook(io.BytesIO(data))
+        if sheet:
+            pick(book.sheetnames, sheet)
         made, saved = sheets.values(data, book)
 
         def grid_of(s):

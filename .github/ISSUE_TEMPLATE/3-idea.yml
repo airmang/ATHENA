@@ -1,0 +1,10 @@
+name: 맡기고 싶은 일, 바라는 것
+description: 학교에서 자주 하는데 아테나가 아직 잘 못하는 일
+body:
+  - type: textarea
+    id: job
+    attributes:
+      label: 어떤 일인가요
+      description: 지금은 어떻게 하시는지, 어디에서 시간이 많이 드는지 적어 주시면 도움이 됩니다. 학교마다 방법이 다르면 그것도 알려 주세요.
+    validations:
+      required: true

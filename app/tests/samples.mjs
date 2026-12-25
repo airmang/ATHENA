@@ -51,12 +51,11 @@ try {
   await check('상담 기록: 명단이 여럿이면 고르게 하고, 같은 이름은 번호를 붙여 가른다', async () => assert.deepEqual(await run(`press('학생 명단에서 가져오기'); await until(() => q('#told button')); press('1학년 1반'); return JSON.parse(localStorage.getItem('counsel')).students`), ['강하늘', '김민준 1102', '김민준 1103', '박서연', '이도윤', '최지우'])); await shot('상담')
 
   await check('내 도구와 붙이기 화면은 기본 도구를 권하지 않고, 말로 새로 만들기를 보인다', async () => {
-    if (!await page.isVisible('#mine')) await page.click('#foldmenu')
-    await page.click('#mine'); await page.waitForSelector('#docs[open]'); assert.deepEqual(await page.locator('#docs .list button b').allTextContents(), ['말로 새로 만들기'])
+    await page.click('#foldmenu'); await page.click('#mine'); await page.waitForSelector('#docs[open]'); assert.deepEqual(await page.locator('#docs .list button b').allTextContents(), ['말로 새로 만들기'])
     if (shots) await page.screenshot({path: path.join(shots, '내 도구.png')})
     await page.click('#addpage'); await page.waitForSelector('#pagepick[open]'); assert.equal(await page.locator('#pagepick [data-at^="sample:"]').count(), 0); assert.doesNotMatch(await page.textContent('#pagepick'), /기본 도구/)
     if (shots) await page.screenshot({path: path.join(shots, '붙이기.png')})
-    await page.click('#mine'); await page.click('#docs [data-at="new"]'); assert.equal(await page.inputValue('#input'), '화면 도구 만들어 줘. '); await page.fill('#input', '')
+    await page.click('#foldmenu'); await page.click('#mine'); await page.click('#docs [data-at="new"]'); assert.equal(await page.inputValue('#input'), '화면 도구 만들어 줘. '); await page.fill('#input', '')
   })
 
   await open('제출물 확인')
@@ -67,7 +66,7 @@ try {
       return {all, left: q('#left').textContent, first: document.querySelector('#marks button').textContent}`)
     assert.deepEqual(seen, {all: 6, left: '3 김민준, 이도윤, 최지우', first: '1 강하늘늦게 냄'})
   })
-  await check('제출물 확인: 안 낸 학생 이름을 복사한다', async () => { await run(`press('안 낸 학생 이름 복사'); await pause(200)`); assert.equal(await app.evaluate(({clipboard}) => clipboard.readText().trim()), '3 김민준, 이도윤, 최지우') }); await shot('제출물')
+  await check('제출물 확인: 안 낸 학생 이름을 복사한다', async () => { await run(`press('안 낸 학생 이름 복사'); await pause(200)`); assert.equal((await app.evaluate(({clipboard}) => clipboard.readText())).trim(), '3 김민준, 이도윤, 최지우') }); await shot('제출물')
 
   await open('관찰 기록')
   await check('관찰 기록: 적은 것이 학생별로 세어지고 기록 없는 학생만 고를 수 있다', async () => {

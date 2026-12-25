@@ -110,6 +110,18 @@ def plain(text):
     return re.sub(r"(?<!\\)((?:\\\\)*)\\u([0-9a-fA-F]{4})", lambda m: m[1] + char if "\u00a0" < (char := chr(int(m[2], 16))) < "\ud800" else m[0], text)
 
 
+def whole_json(path):
+    """AI가 새로 쓴 json이 쓰다 만 것이면 옮기지 않는다. 한 줄에 하나씩 적은 것은 된다. 교사가 넣은 것은 원래 틀려 있을 수 있어 묻지 않는다."""
+    text = path.read_text(encoding="utf-8-sig")
+    try:
+        json.loads(text)
+    except ValueError as error:
+        try:
+            [json.loads(line) for line in text.splitlines() if line.strip()]
+        except ValueError:
+            raise Fault("쓰다 만 파일입니다.") from error
+
+
 def is_text(path):
     try:
         path.read_text(encoding="utf-8-sig")
@@ -427,6 +439,8 @@ class Room:
                     continue
                 parts = path.relative_to(self.work).parent.parts
                 try:
+                    if path.suffix.lower() == ".json" and is_text(path) and rel not in {item["room"] for item in self.state["in"].values()}:
+                        whole_json(path)
                     with tempfile.TemporaryDirectory(dir=self.base) as room:
                         made, name, note = self.back(path, Path(room))
                         target = self.folder.joinpath(RESULTS, *(self.restore(p).replace("/", "_") for p in (parts[1:] if parts[:1] == (RESULTS,) else parts)), name)

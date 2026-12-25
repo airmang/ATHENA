@@ -108,7 +108,7 @@ def _check(url: str) -> None:
     except ValueError:
         good = False
     if not good:
-        raise LocalError("주소 모양이 맞지 않습니다")
+        raise LocalError("주소 모양이 맞지 않습니다. http://로 시작하는 주소를 그대로 넣어 주세요")
     _inside(part.hostname, part.port or 80)
 
 
@@ -117,9 +117,9 @@ def _inside(host: str, port: int) -> str:
     try:
         found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError as error:
-        raise LocalError("서버를 찾지 못했습니다") from error
+        raise LocalError("서버를 찾지 못했습니다. 주소를 다시 확인하거나 서버를 맡은 분께 물어봐 주세요") from error
     if not all(ipaddress.ip_address(f[4][0].split("%")[0]).is_private for f in found):
-        raise LocalError("학교 안 주소가 아닙니다")
+        raise LocalError("학교 안 주소가 아닙니다. 서버를 맡은 분께 학교 안에서 쓰는 주소를 물어봐 주세요")
     return found[0][4][0]
 
 
@@ -140,7 +140,7 @@ def _model(server: tuple[str, str], left: float) -> str:
     """정한 모델이 서버에 있는지 본다. 다른 곳에서 같은 주소를 쓰는 엉뚱한 서버에 글을 보내지 않는다."""
     there, wanted = [model["id"] for model in _call(server, "/models", None, left)["data"]], os.environ.get("SCHOOL_LLM_MODEL", "").strip()
     if wanted and wanted not in there:
-        raise LocalError("정한 모델이 이 서버에 없습니다")
+        raise LocalError("정한 모델이 이 서버에 없습니다. 모델 이름을 확인해 주세요")
     return wanted or there[0]
 
 
@@ -196,8 +196,8 @@ def find(lines: list[str], check: Callable[[str], bool]) -> tuple[str, list[tupl
         model = _model(server, 10)
     except LocalError as error:
         return str(error), out
-    except Exception as error:  # 주소나 키가 글에 섞이지 않게 종류만 적는다
-        return f"연결하지 못했습니다({type(error).__name__})", out
+    except Exception:  # 주소나 키가 글에 섞일 수 있어 오류 글은 옮기지 않는다
+        return "연결하지 못했습니다. 주소와 키가 맞는지, 서버가 켜져 있는지 확인해 주세요", out
     pool = ThreadPoolExecutor(3)
     asked = {pool.submit(_ask, server, model, piece, until): piece for piece in pieces}
     try:
@@ -216,4 +216,4 @@ def find(lines: list[str], check: Callable[[str], bool]) -> tuple[str, list[tupl
         missed += 1
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-    return ("partial" if missed < len(asked) else "답을 받지 못했습니다") if missed else "ok", out
+    return ("partial" if missed < len(asked) else "답을 받지 못했습니다. 서버를 맡은 분께 물어봐 주세요") if missed else "ok", out

@@ -29,7 +29,7 @@ h1 { margin: 0; font-size: 30px; line-height: 1.3; letter-spacing: -.02em; text-
 body{font:15px/1.6 'Pretendard','Noto Sans KR',system-ui,sans-serif}#map{margin:0;padding:0;gap:0}.frame{height:calc(100vh - 52px);border-radius:0;border:0}h3{margin:0}
 </style></head><body>
 <section id="map">
-<div class="bar" style="padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)"><button type="button" id="up" disabled>← 전체</button><strong id="where">전체</strong><span class="soft">2026-12-23 코드에서 뽑음</span><input id="find" type="search" list="names" placeholder="함수나 파일 찾기" aria-label="함수나 파일 찾기"><datalist id="names"></datalist></div>
+<div class="bar" style="padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)"><button type="button" id="up" disabled>← 전체</button><strong id="where">전체</strong><span class="soft">2026-12-25 코드에서 뽑음</span><input id="find" type="search" list="names" placeholder="함수나 파일 찾기" aria-label="함수나 파일 찾기"><datalist id="names"></datalist></div>
 <div class="frame"><div class="view"><div class="world"></div><div class="zoom"><button type="button" aria-label="작게">−</button><button type="button" aria-label="크게">+</button><button type="button">맞추기</button></div></div><div class="info" aria-live="polite"></div></div>
 </section>
 <script src="graph.js"></script>
@@ -49,13 +49,15 @@ const about = {
   screen: '맡기고, 보고, 짚는 창입니다. 설정, 트레이, 단축키, 작은 입력창도 여기 있습니다. 창은 인터넷에 직접 연결하지 않고, 파일은 선생님이 고른 것만 받습니다.',
   work: '맡긴 일마다 폴더를 나누고, AI에게 시키고, 돌아온 문서를 새 판으로 쌓습니다. 거의 모든 부분이 여기로 이어져 가장 큽니다.',
   view: '문서를 화면에 그리고, 짚은 자리만 바꾼 새 파일을 만듭니다. 문서끼리 같은 날짜, 인원, 금액을 견주고, 엑셀 계산은 공개 엔진 Formualizer로 합니다. 일이 끝나면 요일, 합계, 자료와 같은 값인지를 PC에서 다시 맞춰 봅니다.',
-  read: '학교 양식과 공통 자료, 맡은 일, 학생 명단을 넣어 두고 꺼냅니다. 컴시간알리미가 PC에 받아 둔 시간표와 나이스 공개 학사일정을 읽고, 글자가 든 PDF와 스캔본, 사진, 워드도 읽습니다.',
+  read: '파일 화면에서 고른 파일과 폴더를 받고, 압축과 옛 형식을 풉니다. 학교 양식과 공통 자료, 맡은 일, 학생 명단을 넣어 두고 꺼냅니다. 컴시간알리미가 PC에 받아 둔 시간표와 나이스 공개 학사일정을 읽고, 글자가 든 PDF와 스캔본, 사진, 워드도 읽습니다.',
   privacy: '보내기 전에 이름, 연락처, 학번을 [학생1] 같은 가명으로 바꾸고 돌아온 결과에 실명을 채웁니다. 앱(guard.cjs)과 가리개(guard.py)는 RPP라는 정해 둔 메시지로 주고받습니다. 넣어 둔 학생 명단의 이름도 바꿉니다. 자동으로 찾는 것이라 놓칠 수 있습니다.',
-  gate: '헤르메스와 말을 주고받습니다. 허락한 도구만 쓰게 하고, 기억과 스킬에 학생 정보가 저장되려 하면 막습니다.',
+  gate: '헤르메스와 말을 주고받습니다. 보호를 켠 일에서는 허락한 도구만 쓰게 하고, 검색어나 바깥 서비스로 나가는 값은 내보내기 전에 아는 이름을 가립니다. 기억과 스킬에 학생 정보가 저장되려 하면 막습니다.',
+  reach: 'AI가 앱 밖에서 일하는 자리입니다. 앱 안에 띄운 웹 화면을 다루고, 격리된 자리에서 코드를 돌리고, 선생님이 연결한 바깥 서비스를 부릅니다. PC의 명령과 고른 작업 폴더의 파일은 보호를 끈 일에서만 다룹니다. 업무포털은 열지 않습니다.',
+  svc: '선생님이 설정에서 연결한 서비스(MCP)입니다. 연결하지 않으면 나가는 것이 없습니다.',
   hermes: '공개 프로그램을 그대로 씁니다. 대화를 이어 가고, 업무와 취향을 기억하고, 큰일을 나눠 맡깁니다.',
   make: 'AI가 부르는 문서 도구입니다. 창구(tools.cjs)가 AI가 부를 때 켜고 쉬면 끕니다. 그 일의 폴더 안에서만 움직입니다.',
   local: '이미 가린 글을 학교 서버의 AI에게 보내 남은 이름을 한 번 더 찾습니다. 서버가 없는 학교는 이 부분 없이 씁니다.',
-  gpt: '선생님이 고른 AI 하나로 씁니다. ChatGPT 구독, Claude 구독, 그 밖에 헤르메스가 지원하는 AI(API 키, 로그인, 학교나 이 PC에서 도는 AI의 주소)를 연결할 수 있습니다. Claude 구독은 선생님 PC의 Claude Code를 거칩니다. 보호를 켜면 가명으로 바꾼 글이 나갑니다.', tools: '선생님이 말로 만든 작은 웹앱 도구를 앱 안에 두고 띄워 씁니다. 도구마다 인터넷과 PC의 파일이 막힌 창에서 돌고, 실제 자료는 앱이 쥔 채 그 도구에 이어 준 것만 건넵니다.', neis: '나이스 교육정보 개방포털의 공개 자료에서 학사일정을 받습니다. 인증키는 선생님 것을 넣습니다. 업무포털에는 들어가지 않습니다.', beta: '베타 판이 하루 한 번 보내는 사용 횟수를 받는 자리입니다. 이름이나 PC를 가르는 번호는 받지 않습니다. 정식 판에는 없습니다.', web: '공개 자료가 필요할 때 AI가 찾습니다. 무엇을 검색했는지 앱에서 볼 수 있습니다.'}
+  gpt: '선생님이 고른 AI 하나로 씁니다. ChatGPT 구독, Claude 구독, 그 밖에 헤르메스가 지원하는 AI(API 키, 로그인, 학교나 이 PC에서 도는 AI의 주소)를 연결할 수 있습니다. Claude 구독은 선생님 PC의 Claude Code를 거칩니다. 보호를 켜면 가명으로 바꾼 글이 나가고, 끄면 그대로 나갑니다.', tools: '선생님이 말로 만든 작은 웹앱 도구를 앱 안에 두고 띄워 씁니다. 도구마다 PC의 파일이 막힌 창에서 돌고, 인터넷도 따로 허락한 도구가 아니면 막습니다. 실제 자료는 앱이 쥔 채 그 도구에 이어 준 것만 건넵니다.', neis: '나이스 교육정보 개방포털의 공개 자료에서 학사일정을 받습니다. 인증키는 선생님 것을 넣습니다. 업무포털에는 들어가지 않습니다.', beta: '베타 판이 하루 한 번 보내는 사용 횟수를 받는 자리입니다. 이름이나 PC를 가르는 번호는 받지 않습니다. 정식 판에는 없습니다.', web: '공개 자료가 필요할 때 AI가 찾고, 페이지를 열어 읽습니다. 무엇을 검색했는지 앱에서 볼 수 있습니다.'}
 const features = k => []
 const state = li => ['ok', 'wait', 'doing'].find(c => li.querySelector('.s').classList.contains(c)) || ''
 let here = null, box = {w: 1, h: 1}, T = {x: 0, y: 0, k: 1}, touched = false

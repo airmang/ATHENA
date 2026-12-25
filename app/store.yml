@@ -14,7 +14,7 @@ appx:
   publisher: CN=95C11549-397A-4965-B49E-68FCF9B234F8
   publisherDisplayName: Kohkyuhyun
   applicationId: Athena
-  displayName: 아테나
+  displayName: 아테나 에이전트
   backgroundColor: transparent
   languages: [ko-KR]
   minVersion: 10.0.19041.0

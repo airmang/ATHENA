@@ -2,33 +2,57 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>아테나에게 맡기기</title>
 <style>
 @font-face { font-family: 'Pretendard'; font-weight: 400; font-display: swap; src: url(fonts/Pretendard-Regular.woff2) format('woff2'); }
 @font-face { font-family: 'Pretendard'; font-weight: 600; font-display: swap; src: url(fonts/Pretendard-SemiBold.woff2) format('woff2'); }
 @font-face { font-family: 'Hahmlet'; font-weight: 600; font-display: swap; src: url(fonts/Hahmlet-SemiBold.woff2) format('woff2'); }
 * { box-sizing: border-box; }
-:root { color-scheme: light; --bg: #fcfbf8; --surface: #ffffff; --ink: #181715; --soft: #5d5a55; --brand: #1c1b19; --beam: #b87b1a; --line: rgba(24,22,20,.14); --hover: rgba(24,22,20,.06); --shadow: 0 2px 8px rgba(24,22,20,.04); }
+:root { color-scheme: light; --bg: #fcfbf8; --surface: #ffffff; --ink: #181715; --soft: #5d5a55; --brand: #1c1b19; --beam: #b87b1a; --fail: #855913; --red: #b5342a; --line: rgba(24,22,20,.14); --hover: rgba(24,22,20,.06); --shadow: 0 2px 8px rgba(24,22,20,.04); }
+/* 고른 색 테마. 값은 style.css와 같다 */
+[data-theme="oxblood"] { --bg: #fcfbfa; --surface: #ffffff; --ink: #1d1719; --soft: #63575b; --brand: #5c2234; --beam: #c28528; }
+[data-theme="clay"] { --bg: #fcfaf6; --surface: #ffffff; --ink: #1f1a17; --soft: #665c55; --brand: #9a472a; --beam: #c48422; }
+[data-theme="aubergine"] { --bg: #fcfbfd; --surface: #ffffff; --ink: #1a171f; --soft: #5d5768; --brand: #3c294f; --beam: #c48924; }
 @media (prefers-color-scheme: dark) {
-  :root { color-scheme: dark; --bg: #1a1917; --surface: #23211e; --ink: #f0ede6; --soft: #a8a39a; --brand: #eae5da; --beam: #dfb04c; --line: rgba(255,250,240,.14); --hover: rgba(255,250,240,.08); --shadow: 0 4px 16px rgba(0,0,0,.35); }
+  :root { color-scheme: dark; --bg: #1a1917; --surface: #23211e; --ink: #f0ede6; --soft: #a8a39a; --brand: #eae5da; --beam: #dfb04c; --fail: var(--beam); --red: #f07067; --line: rgba(255,250,240,.14); --hover: rgba(255,250,240,.08); --shadow: 0 4px 16px rgba(0,0,0,.35); }
+  [data-theme="oxblood"] { --bg: #1c1518; --surface: #261d21; --ink: #f2eaec; --soft: #bbaab0; --brand: #e38da6; --beam: #e2b254; }
+  [data-theme="clay"] { --bg: #1d1815; --surface: #27201c; --ink: #f2ece6; --soft: #bcada3; --brand: #e48d68; --beam: #e3b04a; }
+  [data-theme="aubergine"] { --bg: #1a1720; --surface: #24202c; --ink: #eeeaf5; --soft: #b5acc4; --brand: #bea3e6; --beam: #e2b24e; }
 }
-body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; padding: 14px 18px 12px; border: 1px solid var(--line); border-top: 2px solid var(--beam); background: var(--bg); color: var(--ink); font: 14.5px/1.55 'Pretendard', 'Malgun Gothic', sans-serif; word-break: keep-all; overflow: hidden; }
+html { overflow: hidden; }
+body { margin: 0; padding: 14px 18px 10px; border: 1px solid var(--line); border-top: 2px solid var(--beam); background: var(--bg); color: var(--ink); font: 14.5px/1.55 'Pretendard', 'Malgun Gothic', sans-serif; word-break: keep-all; }
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; } [hidden] { display: none !important; }
+#all { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
 header small { font-size: 12.5px; color: var(--soft); }
 label { font-family: 'Hahmlet', serif; font-size: 15px; font-weight: 600; color: var(--brand); }
-textarea { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; resize: none; box-shadow: var(--shadow); }
+textarea { display: block; width: 100%; min-height: 58px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; resize: none; box-shadow: var(--shadow); }
+textarea::placeholder { color: var(--soft); opacity: 1; }
 textarea:focus-visible, button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; font-size: 12.5px; color: var(--soft); }
-p { margin: 0; } p.fail { color: var(--beam); font-weight: 600; }
+footer { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+#to { display: flex; gap: 14px; margin-right: auto; } #to legend { float: left; margin-right: 14px; padding: 0; color: var(--soft); }
+#to label { display: flex; align-items: center; gap: 5px; font: inherit; font-weight: 500; cursor: pointer; } input { accent-color: var(--brand); margin: 0; }
+#files { display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 104px; margin: 0; padding: 0; overflow-y: auto; list-style: none; font-size: 13px; }
+#files li { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; } #files span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#files img { height: 28px; max-width: 72px; object-fit: cover; border: 1px solid var(--line); border-radius: 4px; } #files button { flex: none; color: var(--soft); font-weight: 400; } #files .how { padding: 0 4px; text-decoration: underline; text-underline-offset: .25em; } #files :is(.raw, em) { color: var(--red); font-style: normal; white-space: nowrap; }
+#copied { display: flex; gap: 10px; justify-self: start; max-width: 100%; margin-left: -8px; font-size: 13px; } #copied span { overflow: hidden; color: var(--soft); font-weight: 400; text-overflow: ellipsis; }
+#go { padding: 5px 14px; background: var(--brand); color: var(--bg); font-weight: 600; } #go:hover { background: var(--brand); opacity: .88; } button:disabled { opacity: .5; cursor: default; }
+p { margin: 0; font-size: 12.5px; color: var(--soft); white-space: pre-line; } p.fail { color: var(--fail); font-weight: 600; }
 button { padding: 4px 8px; border: 0; border-radius: 7px; background: none; color: var(--brand); font: inherit; font-weight: 500; cursor: pointer; white-space: nowrap; }
 button:hover { background: var(--hover); }
 </style>
 </head>
 <body>
-<header><label for="say">아테나에게 맡기기</label><small id="guard">개인정보 보호 켜짐 · 이름, 연락처, 학번을 가려 보냅니다</small></header>
-<textarea id="say" aria-describedby="guard" autofocus placeholder="맡길 일을 말해 주세요"></textarea>
-<footer><p id="note" role="status">Enter 메인 대화로 · Shift+Enter 줄 바꿈 · Esc 닫기</p><button id="open" type="button">자료를 넣으려면 아테나 열기</button></footer>
+<form id="form"><fieldset id="all">
+<header><label for="say">아테나에게 맡기기</label><small id="guard" role="status">&nbsp;</small></header>
+<textarea id="say" aria-describedby="guard" rows="2" autofocus placeholder="맡길 일을 말해 주세요. 파일이나 화면 갈무리를 붙여 넣어도 됩니다."></textarea>
+<button id="copied" type="button" hidden>복사한 글 넣기 <span id="head"></span></button>
+<ul id="files" aria-label="넣은 자료" hidden></ul>
+<footer><fieldset id="to"><legend>보낼 곳</legend><label><input type="radio" name="to" value="main" checked>메인 대화</label><label><input type="radio" name="to" value="new">새 일</label></fieldset>
+<button id="pick" type="button">자료 넣기</button><button id="open" type="button">아테나 열기</button><button id="go">보내기</button></footer>
+<p id="note" role="status">Enter 보내기 · Shift+Enter 줄 바꿈 · Esc 닫기</p>
+</fieldset></form>
 <script type="module" src="quick.mjs"></script>
 </body>
 </html>

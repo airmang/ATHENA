@@ -27,6 +27,15 @@ def test_세특을_점검하고_확인한_학생만_내보낸다(tmp_path):
     assert [row[1].value for row in load_workbook(tmp_path / "확인.xlsx").active] == ["이름", "이서연"]
 
 
+def test_내보낼_파일이_엑셀에서_열려_있으면_닫으라고_알린다(tmp_path, monkeypatch):
+    def locked(*_):
+        raise PermissionError(13, "Access is denied")
+    monkeypatch.setattr(setuk.os, "replace", locked)
+    with pytest.raises(setuk.EditError, match="열려 있으면 닫고"):
+        setuk.save(_made(["20401", "이서연", "견줌.", "강", "활동지", ""]), ["0!C4"], str(tmp_path / "확인.xlsx"))
+    assert not list(tmp_path.iterdir())
+
+
 def test_세특이_아닌_엑셀은_점검하지_않는다():
     book, out = Workbook(), io.BytesIO()
     book.active.append(["이름", "금액"])
@@ -262,3 +271,81 @@ def test_나이스_양식을_자료로_넣으면_학생개인번호도_가린다
     privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(desk)}])
     sent = " ".join(str(v) for row in load_workbook(desk / source.name).active.iter_rows(values_only=True) for v in row)
     assert not [v for v in ("1000000001", "1000000002", "강하늘", "박서연") if v in sent] and "9000000001" in sent
+
+
+def _records(*sheets):
+    """행발이나 창체 초안. (시트 이름, 초안 칸의 머리, 제목, 줄들)"""
+    book, out = Workbook(), io.BytesIO()
+    book.remove(book.active)
+    for name, head, title, *rows in sheets:
+        sheet = book.create_sheet(name)
+        for row in ([title], [], ["학번", "이름", head, *setuk.HEAD[3:]], *rows):
+            sheet.append(row)
+    book.save(out)
+    return out.getvalue()
+
+
+def _plain(head, *rows):
+    book, out = Workbook(), io.BytesIO()
+    for row in (head, *rows):
+        book.active.append(row)
+    book.save(out)
+    return out.getvalue()
+
+
+def test_행발_초안도_분량을_재고_확인한_학생만_나이스_양식에_채운다(tmp_path):
+    draft = _records(("행발", "행동특성 및 종합의견", "행동특성 및 종합의견 초안 · 2026학년도 기재요령", ["20103", "강하늘", "친구의 말을 끝까지 듣고 정리함.", "강", "3월 관찰", ""], ["20104", "박서연", "가" * 301, "중", "메모", ""]))
+    rows = setuk.check(draft)["rows"]
+    assert [r["limit"] for r in rows] == [900, 900] and rows[0]["issues"] == [] and rows[1]["issues"][0] == "900바이트를 넘었습니다."
+    form = _plain(["영역 구분", "학년도", "학년", "반", "번호", "학생개인번호", "성명", "행동특성 및 종합의견"], ["행동특성 및 종합의견", "2026", "2", "1", "3", "1000000001", "강하늘", None], ["행동특성 및 종합의견", "2026", "2", "1", "4", "1000000002", "박서연", "전에 쓴 글."])
+    target = tmp_path / "채움.xlsx"
+    plan = setuk.fill(draft, ["0!C4"], form, str(target))
+    assert plan["filled"] == 1 and plan["subject"] == "행동특성 및 종합의견" and plan["missing"] == []
+    assert [load_workbook(target).active.cell(r, 8).value for r in (2, 3)] == ["친구의 말을 끝까지 듣고 정리함.", "전에 쓴 글."]
+    setuk.save(draft, ["0!C4"], str(tmp_path / "확인.xlsx"))
+    assert [c.value for c in load_workbook(tmp_path / "확인.xlsx")["행동특성 및 종합의견"][1]][2] == "행동특성 및 종합의견"
+
+
+def test_창체_세_영역은_시트마다_나누고_영역이_맞는_양식에만_채운다(tmp_path):
+    row = lambda text: ["20103", "강하늘", text, "강", "활동지", ""]
+    draft = _records(*((name, "특기사항", f"{name} 특기사항 초안 · 2026학년도 기재요령 · 1500바이트까지", row(text)) for name, text in (("자율·자치", "자율 글."), ("동아리", "동아리 글."), ("진로", "진로 글."))))
+    assert [r["area"] for r in setuk.check(draft)["rows"]] == ["자율·자치", "동아리", "진로"]
+    spots, base = ["0!C4", "1!C4", "2!C4"], ["영역 구분", "학년도", "학년", "반", "번호", "학생개인번호", "성명"]
+    who = ["2026", "2", "1", "3", "1000000001", "강하늘"]
+    for form, text in ((_plain([*base, "특기사항"], ["자율ㆍ자치활동", *who, None]), "자율 글."), (_plain([*base, "동아리활동 부서명", "특기사항"], ["동아리활동", *who, "가상반", None]), "동아리 글."), (_plain([*base, "희망분야", "특기사항"], ["진로활동", *who, None, None]), "진로 글.")):
+        target = tmp_path / "채움.xlsx"
+        assert setuk.fill(draft, spots, form, str(target))["filled"] == 1
+        assert [c.value for c in load_workbook(target).active[2]][-1] == text
+    setuk.save(draft, spots, str(tmp_path / "확인.xlsx"))
+    assert load_workbook(tmp_path / "확인.xlsx").sheetnames == ["자율·자치", "동아리", "진로"]
+    with pytest.raises(setuk.EditError, match="영역이 맞는"):
+        setuk.fill(draft, spots, _plain([*base, "행동특성 및 종합의견"], ["행발", *who, None]))
+    for kinds in (["봉사활동"], ["진로활동", "동아리활동"]):  # 모르는 영역이거나 섞였으면 짐작하지 않는다
+        with pytest.raises(setuk.EditError, match="학생부 양식이 아닙니다"):
+            setuk.fill(draft, spots, _plain([*base, "특기사항"], *([kind, *who, None] for kind in kinds)))
+    lost = _records(("특기사항", "특기사항", "진로탐색 동아리 특기사항 초안", row("글.")))
+    assert setuk.check(lost)["rows"][0]["area"] == "영역 모름"
+    with pytest.raises(setuk.EditError, match="영역 모름"):
+        setuk.fill(lost, ["0!C4"], _plain([*base, "특기사항"], ["진로활동", *who, None]))
+    with pytest.raises(setuk.EditError, match="학생부 양식이 아닙니다"):  # 출결 특기사항처럼 창체가 아닌 표
+        setuk.fill(draft, spots, _plain([*base[1:], "특기사항"], [*who, None]))
+
+
+def test_번호가_빈_줄이_있어도_나머지_학생은_채운다():
+    draft = _made(["20103", "강하늘", "가.", "강", "메모", ""])
+    assert setuk.fill(draft, ["0!C4"], _neis(("1/3", "강하늘", None), ("", "박서연", None)))["filled"] == 1
+
+
+def test_다른_낱말_속의_나의와_성적은_걸지_않는다():
+    row = lambda text: {"세특": text, "noEvidence": False, "limit": 1500}
+    rows = [row("하나의 주제를 감성적으로 표현하고 이성적 판단을 내림."), row("나의 꿈을 발표하고 성적이 오름. 교내대회에 나감.")]
+    setuk._judge(rows)
+    assert rows[0]["issues"] == [] and rows[1]["issues"] == ["쓰면 안 되는 말일 수 있습니다: 대회, 성적, 나의"]
+
+
+def test_다른_낱말_속의_장학과_수상과_1등은_걸지_않는다():
+    found = lambda text: (row := {"세특": text, "noEvidence": False, "limit": 1500}, setuk._judge([row])) and row["issues"]
+    for text in ("현장학습에서 관찰한 것을 정리함.", "특수상대성이론을 설명함.", "지수상승의 까닭을 밝힘.", "1등성과 6등성의 밝기를 견줌."):
+        assert found(text) == [], text
+    for text, word in (("교내수상을 함.", "수상"), ("수상작을 읽음.", "수상"), ("지역장학 대상이 됨.", "장학"), ("장학생으로 뽑힘.", "장학"), ("1등을 함.", "1등")):
+        assert found(text) == [f"쓰면 안 되는 말일 수 있습니다: {word}"], text

@@ -1,0 +1,5 @@
+{
+  "plain": {"name": "다듬은 양식", "about": "회색 이름 칸과 바탕체", "look": {"head": "plain", "ink": "#1A1A1A", "text": "#1A1A1A", "line": "#404040", "shade": "#F0F0EE", "body": "함초롬바탕", "label": "함초롬돋움", "size": 20, "align": "center", "mark": "1.", "frame": 0.4, "open": false, "note": "side"}},
+  "green": {"name": "초록 제목 띠", "about": "초록 제목과 돋움체", "look": {"head": "band", "ink": "#24503D", "text": "#1E2A24", "line": "#A9B8AE", "shade": "#E9F0EA", "body": "함초롬돋움", "label": "함초롬돋움", "size": 17, "align": "center", "mark": "■", "frame": 0.4, "open": false, "note": "stack"}},
+  "exam": {"name": "시험지 머리", "about": "위아래 줄이 있는 머리와 칠하지 않은 표", "look": {"head": "exam", "ink": "#111111", "text": "#111111", "line": "#6B6B6B", "shade": null, "body": "함초롬바탕", "label": "함초롬바탕", "size": 19, "align": "center", "mark": "1.", "frame": 0.12, "open": true, "note": "open"}}
+}

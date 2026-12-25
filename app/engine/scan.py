@@ -3,13 +3,18 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from edit import EditError
+
 MODELS = Path(__file__).with_name("ocr")
 LONG = 4000  # 그림의 긴 쪽을 이 크기까지만 쓴다. 더 커도 읽는 데는 보탬이 없고 메모리만 쓴다.
 
 
 @lru_cache(maxsize=1)
 def _reader():
+    import onnxruntime
     from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
+
+    onnxruntime.disable_telemetry_events()  # ner.py와 같다
 
     # 모델의 자리를 바로 적어야 파일이 없을 때 인터넷에서 받으려 하지 않는다.
     # 줄마다 위아래가 뒤집혔는지 보는 단계(cls)는 끈다. 바로 선 숫자 줄도 뒤집어 전화번호와 금액이 틀린다.
@@ -60,14 +65,58 @@ def scan(path: str, pages: list[int] | None = None) -> dict[int, str]:
     if not path.lower().endswith(".pdf"):
         from PIL import Image, ImageOps
 
-        with Image.open(path) as image:
-            image.draft("RGB", (LONG, LONG))  # 큰 사진은 처음부터 작게 푼다
-            return {1: _read(_reader(), ImageOps.exif_transpose(image))}
+        try:
+            with Image.open(path) as image:
+                image.draft("RGB", (LONG, LONG))  # 큰 사진은 처음부터 작게 푼다
+                image = ImageOps.exif_transpose(image).convert("RGB")
+        except OSError as error:
+            if error.errno is not None:  # 디스크 등 PC의 탓이다
+                raise
+            raise EditError("망가진 사진이라 읽지 못했습니다.") from error
+        return {1: _read(_reader(), image)}
     import pypdfium2
 
     reader, out = _reader(), {}
-    with pypdfium2.PdfDocument(path) as pdf:
+    try:
+        opened = pypdfium2.PdfDocument(path)
+    except pypdfium2.PdfiumError as error:
+        raise EditError("암호가 걸렸거나 망가진 PDF라 읽지 못했습니다.") from error
+    with opened as pdf:
         for number in pages or range(1, len(pdf) + 1):
             page = pdf[number - 1]
             out[number] = _read(reader, page.render(scale=min(200 / 72, LONG / max(page.get_size()))).to_pil())
     return out
+
+
+SIDE, HEAVY, FEW = 2000, 4 * 2**20, 3  # AI에게 보내는 그림의 긴 쪽, 한 장의 크기, 여러 쪽을 담은 tiff에서 보내는 앞 쪽의 수
+
+
+def show(path: str, folder: str) -> dict:
+    """AI가 눈으로 볼 그림을 folder에 만든다. 찍은 방향대로 세우고, 찍은 곳과 때 같은 덧붙은 정보는 새 그림에 옮기지 않는다."""
+    from PIL import Image, ImageOps
+
+    out = []
+    with Image.open(path) as image:
+        total = getattr(image, "n_frames", 1) if image.format == "TIFF" else 1  # 움직이는 그림은 첫 장면만 본다
+        sharp = image.format != "JPEG" and image.format != "MPO"  # 갈무리와 스캔은 글자가 번지지 않게 PNG로 둔다
+        image.draft("RGB", (SIDE, SIDE))
+        for number in range(min(total, FEW)):
+            if number:
+                image.seek(number)
+            page = ImageOps.exif_transpose(image)
+            page = page.convert("RGBA" if page.has_transparency_data else "RGB")
+            page.thumbnail((SIDE, SIDE))
+            clean = Image.new("RGB", page.size, "white")
+            clean.paste(page, mask=page if page.mode == "RGBA" else None)
+            file = Path(folder) / f"{number + 1}.png"
+            if sharp:
+                clean.save(file)
+            if not sharp or file.stat().st_size > HEAVY // 3:
+                file.unlink(missing_ok=True)
+                file = file.with_suffix(".jpg")
+                for quality in (90, 75, 50):
+                    clean.save(file, quality=quality)
+                    if file.stat().st_size <= HEAVY:
+                        break
+            out.append(str(file))
+    return {"files": out, "total": total}

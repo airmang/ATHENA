@@ -1,7 +1,7 @@
 [project]
 name = "school-agent-engine"
 version = "0.1.0"
-description = "한글 문서 미리보기와 짚은 곳 고치기"
+description = "아테나의 문서 엔진. 개인정보 가리기, 문서 만들기와 고치기, 검산"
 requires-python = ">=3.12"
 dependencies = [
     "formualizer==0.17.1",
@@ -12,7 +12,7 @@ dependencies = [
     "onnxruntime>=1.27",
     "openpyxl>=3.1.5",
     "pypdfium2>=5,<6",
-    "python-hwpx-automation==8.3.3",
+    "python-hwpx-automation[preview]==8.3.3",
     "python-hwpx==7.4.0",
     "python-pptx>=1.0.2",
     "rapidocr==3.10.1",

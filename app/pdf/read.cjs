@@ -28,7 +28,7 @@ function read(file, run = null) {
       if (run?.child === child) run.child = null
       if (answer && !answer.error) return resolve(answer)
       if (!answer && err) console.error(err)
-      reject(new WorkError(answer?.error || 'PDF를 읽지 못했습니다.'))
+      reject(Object.assign(new WorkError(answer?.error || 'PDF를 읽지 못했습니다.'), answer ? {broken: true} : {lost: true})) // 답 없이 꺼졌으면 오래 걸렸거나 메모리가 모자란 것이지 망가진 PDF가 아니다
     })
   })
 }

@@ -7,7 +7,6 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
-import formualizer
 from openpyxl.formula import Tokenizer
 from openpyxl.utils import range_boundaries
 from openpyxl.utils.datetime import WINDOWS_EPOCH, to_excel
@@ -179,6 +178,7 @@ def values(book) -> dict[str, dict[str, object]]:
     if book.epoch != WINDOWS_EPOCH or not trusted:
         return out
     try:
+        import formualizer  # 표시 형식만 쓰는 한글 도구의 파이썬에는 없다
         made = formualizer.Workbook()
         made.register_function("TEXT", lambda x, shape: _shown(read(x, "TEXT("), shape), min_args=2, max_args=2, allow_override_builtin=True)
         made.register_function("INT", integer, min_args=1, max_args=1, allow_override_builtin=True)
@@ -222,12 +222,17 @@ _FMT = re.compile(
 )
 
 
+# [$-412]가 붙은 표시 형식의 영어 자리를 엑셀은 한국어로 보여 준다.
+KOREAN = {"am/pm": "오전/오후", "ddd": "aaa", "dddd": "aaaa"}
+
+
 def _sections(fmt):
-    parts = [[]]
+    parts, korean = [[]], False
     for s in _FMT.findall(fmt):
         t = s.lower()
         if s == ";":
             parts.append([])
+            korean = False
             continue
         if s[0] in "_*":
             _need(len(s) == 2)
@@ -241,6 +246,7 @@ def _sections(fmt):
         elif t == "[h]":
             kind = "date"
         elif s.startswith("[$"):
+            korean = t.endswith(("-412]", "-ko-kr]"))
             kind, s = "lit", s[2:-1].split("-")[0]
         elif s.startswith("["):
             _need(re.fullmatch(
@@ -252,7 +258,7 @@ def _sections(fmt):
         elif s[0] in "0#":
             kind = "num"
         elif t[0] in "ymdhas" or s == "오전/오후":
-            kind, s = "date", t
+            kind, s = "date", KOREAN.get(t, t) if korean else t
         else:
             _need(s not in "[]?,")
             _need(not re.match("[a-z]", t))

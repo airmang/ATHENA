@@ -1,0 +1,26 @@
+name: 잘 안 되는 것
+description: 오류가 나거나, 맡긴 일의 결과가 이상할 때
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 이슈는 누구나 볼 수 있습니다. 실제 학생 이름, 학교 문서, 그것이 보이는 화면 그림은 올리지 말고 지어낸 것으로 바꿔 주세요.
+  - type: textarea
+    id: what
+    attributes:
+      label: 무엇을 했고 어떻게 되었나요
+      placeholder: 가정통신문을 맡겼더니 표의 줄이 어긋났습니다. 바라던 모습은 …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 아테나 버전
+      description: 설정 > 의견·오류와 정보에 있습니다.
+    validations:
+      required: true
+  - type: input
+    id: ai
+    attributes:
+      label: 쓰는 AI와 모델
+      description: 예를 들면 ChatGPT나 Claude. 상관없는 문제면 비워 두세요.

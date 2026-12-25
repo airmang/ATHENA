@@ -12,16 +12,21 @@ from edit import EditError
 from guard import Fault, Guard, digest, save
 
 EXTENSIONS = ("athena/legacy", "athena/export", "athena/table", "athena/mask",
-              "athena/local-status", "athena/copy", "athena/underline")
+              "athena/local-status", "athena/copy", "athena/underline", "athena/swap", "athena/free", "athena/text")  # text: 모르는 확장자도 내용이 글이면 가린다
 
 
 class Athena(Guard):
+    stuck = True  # 규격의 unknown은 내준 적 없는 표기만이다. 아테나는 AI가 새로 쓴 링크에 되돌리지 않고 남긴 표시도 교사에게 알린다
+
     def __init__(self, home, root):
         super().__init__(home)
         self.root = root.resolve()
         self.status = {}
         self.setting = Lock()
         self.legacy = {}
+
+    def accepts(self, path):
+        return super().accepts(path) or path.is_file() and privacy.readable(path)
 
     def marker(self, scope):
         if Path(scope).name == scope and scope not in (".", "..") and (self.root / scope / "work.json").is_file():
@@ -32,8 +37,13 @@ class Athena(Guard):
         old = self.legacy.get(scope) or self.marker(scope)
         if not old or not old.exists():
             return
-        data = json.loads(old.read_text(encoding="utf-8"))
         target = self.book(scope)
+        try:
+            data = json.loads(old.read_text(encoding="utf-8"))
+        except ValueError:  # 이름표가 있으면 여기에는 판 표시만 있었으므로 다시 만든다. 없으면 옮기지 않은 옛 이름표일 수 있어 멈춘다
+            if not target.exists():
+                raise
+            return self.mark(scope)
         if "pairs" not in data:
             if data.get("scope") != scope or not target.exists():
                 raise Fault(-32009)
@@ -81,7 +91,7 @@ class Athena(Guard):
                               "questions": out.get("questions", [])}
 
     def underline(self, p):
-        def read(name):
+        def read(name, book=privacy.Book):
             if not name:
                 return privacy.Book()
             path = self.book(name)
@@ -91,10 +101,10 @@ class Athena(Guard):
                     if Path(old).parent != self.root.parent / "학교 양식/자료/이름표":
                         raise Fault(-32602)
                     path = old
-            return privacy.Book(path)
+            return book(path)
 
         book = read(p["id"])
-        others = [read(name) for name in p["known"]]
+        others = [read(name, privacy.Book.other) for name in p["known"]]
         draft = self.drafts.get(p.get("at"))
         if draft and draft.token == p["draft"]:
             others.append(privacy.Book(draft.room / "book.json"))
@@ -146,6 +156,31 @@ class Athena(Guard):
             return {}
         if method == "athena/local-status" and scope in self.status:
             return self.status[scope]
+        if method == "athena/free":  # 교사가 묻는 상자에서 이 일에서만 풀겠다고 누른 이름
+            book = privacy.Book(self.book(scope))
+            marks = p["marks"]
+            book.keep = list(dict.fromkeys([*book.keep, *(p["real"] for p in book.pairs if p["fake"] in marks and p["kind"] in privacy.PERSON)]))
+            book.save()
+            self.mark(scope)
+            return {}
+        if method == "athena/swap":
+            import timetable
+            try:
+                text, names = timetable.swap(**p["ask"]).values()
+            except EditError as exc:
+                return {"problem": str(exc)}
+            # 시간표에서 나온 이름은 교사의 이름이다. 교사가 가리라고 고른 말처럼 낱말 속까지 가리지는 않는다.
+            book = privacy.Book(self.book(scope))
+            before, book.taken = len(book.pairs), "".join(text.split())
+            book.note(text)
+            for name in names:
+                book.add(name, "이름", "교사")
+                if pair := book._real.get(name):  # 한 글자로 줄여 적은 이름은 글에서 따로 찾지 않으므로 이름의 자리에서 바로 바꾼다
+                    text = text.replace(f"교사: {name} ", f"교사: {pair['fake']} ")
+            text, added = book.mask(text), [pair["fake"] for pair in book.pairs[before:]]
+            book.save()
+            self.mark(scope)
+            return {"text": text, "added": added}
         if method in ("athena/mask", "athena/table"):
             import cli
             path = str(self.book(scope))
