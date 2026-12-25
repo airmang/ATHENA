@@ -234,6 +234,8 @@ class Line {
     } finally { clearTimeout(timer) }
   }
   // 확장이 적어 둔, AI가 이번에 쓴 도구와 그 결과. 읽고 나면 지운다.
+  // 이번 말에서 쓴 도구를 거두지 않고 본다(work.cjs의 #setup).
+  saw(rule) { const file = this.#note('used'); return Boolean(this.session) && fs.existsSync(file) && fs.readFileSync(file, 'utf8').split('\n').some(line => { try { return rule.test(JSON.parse(line).name) } catch { return false } }) }
   used() {
     const file = this.#note('used')
     if (!this.session || !fs.existsSync(file)) return []

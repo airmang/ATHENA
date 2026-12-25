@@ -187,6 +187,21 @@ try {
     assert.equal(stillOpen.open, true, 'duties가 강제로 닫힘')
     assert.equal(stillOpen.val, '작성 중인 맡은 일')
   })
+  // 4b. 업무분장표 파일에서 누른 줄만 적히고, 쓰던 맡은 일은 그대로 남는다
+  put('업무분장.csv', '부서,업무,성명,업무분장\n교육정보부,부장,김가온,"홈페이지 관리, 정보보안"\n,방송계,이나래,"수능방송, 정보공시"\n교무기획부,수업계,박다온,"시간표 작성, 수업 교환"\n')
+  await app.evaluate(({dialog}, file) => { dialog.showOpenDialog = async () => ({filePaths: [file]}) }, path.join(home, '업무분장.csv'))
+  await page.click('#duties .charge header button'); await page.click('#duties .charge .table')
+  await page.waitForSelector('#duties .charge .rows button', {timeout: 60000})
+  await page.fill('#duties .charge [type=search]', '교육 정보부 부장')
+  const seen = await page.locator('#duties .charge .rows button:visible').allTextContents()
+  if (process.env.SHOTS) { await page.fill('#duties .charge [type=search]', ''); await page.screenshot({path: path.join(process.env.SHOTS, '업무분장-고르기.png')}) }
+  await page.locator('#duties .charge .rows button', {hasText: '김가온'}).click()
+  await page.click('#duties .charge .row button'); await page.waitForSelector('#duties .charge > p:visible')
+  const kept = await page.evaluate(() => [document.querySelector('#duties .charge > p').textContent, document.getElementById('duty').value])
+  if (process.env.SHOTS) await page.screenshot({path: path.join(process.env.SHOTS, '업무분장-적은 뒤.png')})
+  check('4b. 업무분장표에서 고른 줄만 적힌다', () => {
+    assert.equal(seen.length, 1); assert.deepEqual(kept, ['교육정보부 부장\n홈페이지 관리, 정보보안', '작성 중인 맡은 일'])
+  })
   if (stillOpen.open) await page.click('#duties .back')
 
   // 5. Ctrl+K(#find) 통합 찾기에서 메인 대화 내용('간식비')을 찾을 수 있어야 한다
@@ -344,6 +359,82 @@ try {
     assert.equal(onDisk.theme, 'oxblood')
     assert.equal(onDisk.font, 'maruburi')
     assert.deepEqual(persisted, {mode: 'dark', theme: 'oxblood', font: 'maruburi'})
+  })
+
+  // 12. AI가 말로 바꾸려는 설정을 묻는 상자. 뒤쪽은 흉내 내고, 화면이 보내는 답만 본다
+  await page.evaluate(() => document.getElementById('logo').click())
+  await app.evaluate(({ipcMain}) => {
+    const real = ipcMain._invokeHandlers.get('do'); globalThis.asked = []
+    ipcMain._invokeHandlers.set('do', (event, name, args) => name !== 'change' ? real(event, name, args) : (globalThis.asked.push(args), args.no ? {ok: true} : {error: '저장하지 못했습니다.'}))
+  })
+  const send = (...args) => app.evaluate(({BrowserWindow}, args) => BrowserWindow.getAllWindows()[0].webContents.send(...args), args)
+  const kept12 = JSON.parse(fs.readFileSync(path.join(home, 'home/works/main/work.json'), 'utf8'))
+  const soul = {id: 'c1', title: '말투와 태도를 이렇게 바꿀까요?', note: '저장하면 하던 대화도 다음 말부터 바뀝니다.', save: '저장하기', diff: [{was: '선생님께 존댓말로 답하고 까닭을 함께 설명합니다.', now: '선생님께 존댓말로 짧게 답합니다. 까닭은 물으실 때만 설명합니다.'}, {was: '', now: '표로 보일 수 있으면 표로 답합니다.'}, {was: '끝에 다음에 할 일을 권합니다.', now: ''}]}
+  await send('change', {...kept12, changes: [soul], rules: ['[학교 규칙] 가정통신문은 화요일에 낸다']})
+  await page.waitForSelector('#messages .ask.change')
+  const seen12 = await page.evaluate(() => { const box = document.querySelector('#messages .ask.change'); return {title: box.querySelector('h2').textContent, del: [...box.querySelectorAll('del')].map(n => n.textContent), ins: [...box.querySelectorAll('ins')].map(n => n.textContent), acts: [...box.querySelectorAll('button')].map(n => n.textContent), waits: document.querySelector('[data-side=waits]').textContent} })
+  if (process.env.SHOTS) for (const mode of ['light', 'dark']) {
+    await page.evaluate(mode => { Object.assign(document.documentElement.dataset, {mode, theme: 'inkgold', font: 'hahmlet'}); document.getElementById('messages').scrollTop = 1e6; document.querySelector('.ask.change').scrollIntoView({block: 'center'}) }, mode)
+    await page.waitForTimeout(300)
+    const png = await app.evaluate(async ({BrowserWindow}) => { const w = BrowserWindow.getAllWindows()[0].webContents; if (!w.debugger.isAttached()) w.debugger.attach(); await w.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {width: 1366, height: 720, deviceScaleFactor: 2, mobile: false}); const {data} = await w.debugger.sendCommand('Page.captureScreenshot', {format: 'png'}); await w.debugger.sendCommand('Emulation.clearDeviceMetricsOverride'); w.debugger.detach(); return data })
+    fs.writeFileSync(path.join(process.env.SHOTS, `ui-change-${mode}.png`), Buffer.from(png, 'base64'))
+  }
+  await page.locator('#messages .change button', {hasText: '저장하기'}).click()
+  await page.waitForFunction(() => document.getElementById('notice').textContent.includes('저장하지 못했습니다.'))
+  await page.locator('#messages .change button:enabled', {hasText: '하지 않기'}).click()
+  await page.click('[data-side=waits]')
+  if (process.env.SHOTS) await page.screenshot({path: path.join(process.env.SHOTS, 'ui-change-side.png')})
+  const side12 = await page.locator('#waits .ask.change h2').textContent()
+  // 긴 글은 상자 안에서 굴린다. 꺾쇠가 든 글도 글자로만 보인다
+  await send('change', {...kept12, changes: [{...soul, id: 'c2', diff: [{was: '', now: '<b>긴 글</b>\n'.repeat(80)}]}]})
+  await page.waitForFunction(() => document.querySelector('#messages .change ins')?.textContent.includes('<b>'))
+  const long12 = await page.evaluate(() => { const list = document.querySelector('#messages .change .diff'); return {rolls: list.scrollHeight > list.clientHeight, height: list.clientHeight, tags: list.querySelectorAll('b').length} })
+  // 예약은 누르면 "예약 전 확인"이 열리고, 돌아가면 아무것도 보내지 않는다
+  await send('change', {...kept12, changes: [{...soul, id: 'c3', title: '이렇게 예약할까요?', save: '보낼 내용 확인하기', look: {text: '별빛천사 상담 정리', hide: ['별빛천사'], free: []}}]})
+  await page.locator('#messages .change button', {hasText: '보낼 내용 확인하기'}).click()
+  const check12 = page.locator('dialog[aria-label="예약 전 확인"]'); await check12.waitFor()
+  const look12 = await check12.locator('.go').textContent(); if (process.env.SHOTS) { await page.waitForTimeout(1500); await page.screenshot({path: path.join(process.env.SHOTS, 'ui-change-look.png')}) }
+  const before12 = await app.evaluate(() => globalThis.asked.length); await page.keyboard.press('Escape'); await page.waitForTimeout(200)
+  const after12 = await app.evaluate(() => globalThis.asked.length)
+  // 문서가 있는 일에서는 문서 옆에 보인다
+  const trip12 = JSON.parse(fs.readFileSync(path.join(home, 'home/works/00000009/work.json'), 'utf8'))
+  await send('change', {...trip12, changes: [soul]})
+  if (await page.isHidden('#works')) await page.click('#top [data-side=history]')
+  await page.locator('#works button', {hasText: '현장체험학습 계획서'}).click()
+  await page.waitForSelector('#summary .ask.change')
+  if (process.env.SHOTS) await page.screenshot({path: path.join(process.env.SHOTS, 'ui-change-doc.png')})
+  await send('change', trip12)
+  const asked = await app.evaluate(() => globalThis.asked)
+  await send('change', kept12)
+  check('12. 설정을 바꿀지 묻는 상자가 지금 글과 바꿀 글을 보이고 답을 보낸다', () => {
+    assert.deepEqual(seen12, {title: soul.title, del: [soul.diff[0].was, soul.diff[2].was], ins: [soul.diff[0].now, soul.diff[1].now], acts: ['저장하기', '하지 않기'], waits: '기다리는 것 4'}) // 물음 하나, 끝내지 못한 일 하나, 규칙과 바꿀 것 하나씩
+    assert.equal(side12, soul.title); assert.equal(look12, '예약하기'); assert.equal(after12, before12)
+    assert.deepEqual(asked, [{id: 'main', ask: 'c1'}, {id: 'main', ask: 'c1', no: true}])
+    assert.ok(long12.rolls && long12.height <= 240 && !long12.tags, JSON.stringify(long12))
+  })
+
+  // 13. AI가 화면을 열어 준다. 모르는 이름은 무시하고, 쓰던 것이 있으면 열지 않는다
+  await page.evaluate(() => document.getElementById('logo').click())
+  await page.fill('#input', '쓰던 말')
+  const names13 = await page.evaluate(() => [...[...document.querySelectorAll('#settings .panes > section')].map(p => [p.id, p.querySelector('h2').textContent]), ...[...document.querySelectorAll('#menu > button')].map(b => [b.id, b.textContent])])
+  if (process.env.SHOTS) console.log(names13.map(n => n.join(' ')).join(', '))
+  const missed13 = []
+  for (const [name] of names13.filter(([name]) => name !== 'beta')) {
+    await send('pane', name)
+    const ok = await page.waitForFunction(name => document.getElementById(name).closest('#settings') ? document.getElementById('settings').open && document.getElementById(name).checkVisibility() : document.getElementById(name).getAttribute('aria-current') === 'true', name, {timeout: 5000}).then(() => true, () => false)
+    if (!ok) missed13.push(name)
+  }
+  await send('pane', 'soul'); await page.waitForSelector('#soul', {state: 'visible'})
+  await send('pane', 'wipe'); await page.waitForTimeout(200)
+  const still13 = await page.evaluate(() => [document.getElementById('soul').checkVisibility(), document.getElementById('input').value])
+  // 13b. 뒤에서 바뀌었다는 소식이 와도 고치던 글은 남는다
+  await page.fill('#soul textarea', '고치던 말투')
+  await send('pane', 'term'); await page.waitForSelector('#duties[open]')
+  await page.fill('#duty', '적던 일')
+  await send('prefs'); await send('pane', 'later'); await page.waitForTimeout(600)
+  const kept13 = await page.evaluate(() => [document.getElementById('duties').open, document.getElementById('duty').value, document.querySelector('#soul textarea').value, document.getElementById('notice').textContent.includes('예약한 일')])
+  check('13. 이름으로 설정 칸과 왼쪽 메뉴를 열고, 쓰던 글은 닫거나 지우지 않는다', () => {
+    assert.deepEqual(missed13, []); assert.deepEqual(still13, [true, '쓰던 말']); assert.deepEqual(kept13, [true, '적던 일', '고치던 말투', true])
   })
 
   // 11. Windows 통합 타이틀바에서 오른쪽 위 창 단추(— □ ×)와 찾기(#seeker)가 겹치지 않는다

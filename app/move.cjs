@@ -8,9 +8,9 @@ const {pipeline} = require('node:stream/promises')
 const {WorkError, document, SOURCES, RESULTS, VERSIONS} = require('./document.cjs')
 
 const MARK = 'ATHENA-MOVE-1\n', TAG = 16, STAGE = '.옮겨 오는 중', NEW = '.새것', OLD = '.옮기기 전', NONE = '.없던 것', STALE = '.사본 비울 것'
-// 옮기는 것: 일, 학교 양식, 학사일정(학교와 인증키), 맡은 일과 마감, 예약한 일(꺼진 채로), 배운 것(기억과 스킬, 꺼 둔 것, 확인한 기록).
+// 옮기는 것: 일, 학교 양식, 학사일정(학교와 인증키), 업무분장, 맡은 일과 마감, 예약한 일(꺼진 채로), 배운 것(기억과 스킬, 꺼 둔 것, 확인한 기록).
 // 옮기지 않는 것: AI 로그인과 고른 AI, 학교 AI 주소와 시간표 폴더(PC와 학교 망마다 달라 새 PC에서 다시 정한다), 지운 것, 엔진의 대화 기록, AI가 보던 가명 사본.
-const DATA = ['가리개/scopes', '프로젝트.json', '학교 양식', '학사일정.json', '교시 시각.json', '페이지.json', '페이지', '맡은 일.json', '정해 둔 때.json', '학생 명단.json', '꺼 둔 것', '확인한 것'], ENGINE = ['memories', 'skills', 'school-agent/학교 스킬.json']
+const DATA = ['가리개/scopes', '프로젝트.json', '학교 양식', '학사일정.json', '교시 시각.json', '페이지.json', '페이지', '업무분장.txt', '맡은 일.json', '정해 둔 때.json', '학생 명단.json', '꺼 둔 것', '확인한 것'], ENGINE = ['memories', 'skills', 'school-agent/학교 스킬.json']
 const seats = works => [['works', works.root], ...DATA.map(name => [`data/${name}`, path.join(works.root, '..', name)]), ...ENGINE.map(name => [`engine/${name}`, works.hermes.home(...name.split('/'))])]
 const key = (password, salt) => crypto.scryptSync(String(password).normalize('NFC'), salt, 32, {N: 2 ** 17, r: 8, p: 1, maxmem: 2 ** 28})
 const newer = (a, b) => { const [x, y] = [a, b].map(v => String(v).split('.').map(Number)); for (let n = 0; n < 3; n++) if ((x[n] || 0) !== (y[n] || 0)) return (x[n] || 0) > (y[n] || 0); return false }

@@ -1,6 +1,7 @@
 """세특 초안 엑셀을 점검하고, 교사가 확인한 학생만 내보낸다. 문장은 고치지 않는다.
 점검 항목은 교사가 쓰던 setuk-writing 스킬의 audit_setuk.py에서 왔다. 낱말은 글자만 보므로 걸리면 문맥을 본다."""
 import collections
+import hashlib
 import io
 import os
 import re
@@ -130,16 +131,19 @@ def written(path: str) -> dict:
     return {"rows": drafts}
 
 
+def _sure(data: bytes, spots: list[str], rows: list[dict] = ()) -> list[dict]:
+    return [row for row in rows or read(data)["rows"] if row["spot"] in spots and row["세특"] and not row["noEvidence"]]
+
+
 def save(data: bytes, spots: list[str], target: str) -> None:
     """확인한 학생만 새 엑셀에 담는다."""
-    found, book = read(data), Workbook()
+    book = Workbook()
     sheet = book.active
     sheet.title = "세특"
     sheet.append(["학번", "이름", "세특", "바이트", "기재요령"])
-    for row in found["rows"]:
-        if row["spot"] in spots and row["세특"] and not row["noEvidence"]:
-            sheet.append([row["학번"], row["이름"], row["세특"], len(row["세특"].encode("utf-8")),
-                          f"{row['year']}학년도 기재요령 적용"])
+    for row in _sure(data, spots):
+        sheet.append([row["학번"], row["이름"], row["세특"], len(row["세특"].encode("utf-8")),
+                      f"{row['year']}학년도 기재요령 적용"])
     for line in sheet.iter_rows():
         for cell in line:
             cell.font, cell.alignment = Font(name="맑은 고딕", size=10.5, bold=cell.row == 1), Alignment(vertical="top", wrap_text=True)
@@ -148,10 +152,70 @@ def save(data: bytes, spots: list[str], target: str) -> None:
     for column, width in zip("ABCDE", (12, 12, 100, 10, 28)):
         sheet.column_dimensions[column].width = width
     sheet.freeze_panes = "A2"
+    _write(target, book.save)
+
+
+def _write(target: str, put) -> None:
+    """다 쓴 뒤에 바꿔 놓는다. 쓰다 실패해도 있던 파일은 그대로다."""
     temp = NamedTemporaryFile(dir=Path(target).parent, delete=False)
     try:
         with temp:
-            book.save(temp)
+            put(temp)
         os.replace(temp.name, target)
     finally:
         Path(temp.name).unlink(missing_ok=True)
+
+
+FORM = {"학년": "학년", "반/번호": "자리", "성명": "이름", "과목": "과목", "학생개인번호": "개인번호", "세부능력및특기사항": "세특"}
+
+
+def _seat(text: str) -> tuple[int, ...]:
+    """학번을 (학년, 반, 번호)로 읽는다. 20103, 2-1-3, 1/3, 3을 읽고, 그 밖의 꼴은 빈 값이다."""
+    if whole := re.fullmatch(r"([1-6])(\d{1,2})(\d{2})", text):
+        return tuple(map(int, whole.groups()))
+    parts = re.findall(r"\d+", text)
+    return tuple(map(int, parts)) if len(parts) <= 3 and all(len(part) <= 2 for part in parts) else ()
+
+
+def fill(data: bytes, spots: list[str], form: bytes, target: str = "", mark: str = "") -> dict:
+    """교사가 나이스에서 받은 "과목별 세부능력 및 특기사항" 엑셀에 확인한 학생의 세특을 채운다. target이 없으면 무엇이 바뀔지만 알려 준다.
+    세특 칸만 바꾼다. 이름과 자리가 맞는 학생이 하나일 때만 채우고, 나머지는 짐작하지 않고 missing으로 알린다. mark는 교사가 확인한 때의 양식이다. 그 뒤 바뀌었으면 저장하지 않는다."""
+    import cells
+    now = hashlib.sha256(form).hexdigest()
+    if mark and mark != now:
+        raise EditError("확인하는 사이 양식 파일이 바뀌어 저장하지 않았습니다. 다시 채워 주세요.")
+    try:
+        sheet, *others = load_workbook(io.BytesIO(form)).worksheets
+    except Exception as error:  # noqa: BLE001 - 암호가 걸렸거나 엑셀 파일이 아니다
+        raise EditError("엑셀 파일을 읽지 못했습니다. 나이스에서 받은 파일을 그대로 골라 주세요.") from error
+    columns = {FORM[key]: cell.column for cell in sheet[1] if (key := re.sub(r"\s", "", str(cell.value or ""))) in FORM}
+    if others or len(columns) < len(FORM):  # 나이스는 시트 하나로 준다. 다른 시트가 있으면 확인하지 않은 초안이 딸려 나갈 수 있다
+        raise EditError("나이스에서 받은 세특 양식이 아닙니다. 나이스의 과목별 세부능력 및 특기사항에서 엑셀로 내려받은 파일을 골라 주세요.")
+    key, places = lambda name: re.sub(r"\s", "", name), []
+    for r in range(2, sheet.max_row + 1):
+        line = {name: str(sheet.cell(r, column).value or "").strip() for name, column in columns.items()}
+        if line["이름"]:
+            places.append({**line, "칸": sheet.cell(r, columns["세특"]).coordinate, "seat": _seat(f"{line['학년']}/{line['자리']}")})
+    pairs, drafts = [], read(data)["rows"]
+    for row in _sure(data, spots, drafts):
+        number, found = row["학번"], [p for p in places if key(p["이름"]) == key(row["이름"])]
+        if seat := _seat(number):
+            found = [p for p in found if p["seat"][-len(seat):] == seat]
+        elif number:
+            found = [p for p in found if p["개인번호"] == number]
+        if sum(key(other["이름"]) == key(row["이름"]) and number in ("", other["학번"]) for other in drafts) > 1:
+            found = []  # 확인하지 않은 학생까지 보아 초안의 누구인지 가릴 수 없다
+        pairs.append((row, found[0] if len(found) == 1 else None))
+    used = collections.Counter(place["칸"] for _, place in pairs if place)
+    good = [(row, place) for row, place in pairs if place and used[place["칸"]] == 1]
+    out = {"filled": len(good), "mark": now, "subject": ", ".join(dict.fromkeys(p["과목"] for p in places)),
+           "replaced": [p["이름"] for row, p in good if p["세특"] and p["세특"] != row["세특"]],
+           "missing": [" ".join(filter(None, [row["학번"], row["이름"]])) for row, place in pairs if not place or used[place["칸"]] > 1]}
+    if target and good:
+        edits = {place["칸"]: row["세특"] for row, place in good}
+        made = cells.patch(form, {sheet.title: {at: cells.Constant(text, "s") for at, text in edits.items()}})
+        saved = load_workbook(io.BytesIO(made))[sheet.title]
+        if any(saved[cell.coordinate].value != edits.get(cell.coordinate, cell.value) for line in sheet.iter_rows() for cell in line):
+            raise EditError("양식이 요청과 다르게 채워져 저장하지 않았습니다.")
+        _write(target, lambda file: file.write(made))
+    return out

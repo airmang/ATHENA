@@ -10,7 +10,7 @@ const neis = require('./neis.cjs')
 const realDay = text => /^\d{4}-\d\d-\d\d$/.test(text) && !isNaN(new Date(text)) && new Date(text).toISOString().slice(0, 10) === text
 // 내 페이지에 붙일 수 있는 기본 메뉴. 화면의 메뉴 단추 id와 같다.
 const BASES = ['term', 'later', 'clock', 'year', 'made', 'shelf', 'names', 'skills', 'learned', 'mine']
-// 아테나가 갖고 오는 업무 견본. app/samples/<이름>.html에 미리 짜 둔 화면 도구다.
+// 0.2.0까지 기본 도구로 갖고 오던 업무 견본(app/samples/<이름>.html). 새로 권하거나 붙이지 않고, 거기에 적어 둔 기록이 있는 교사에게만 남긴다.
 const SAMPLES = ['상담 기록', '제출물 확인', '관찰 기록', '세특 점검']
 // 도구와 견본 페이지는 붙일 때마다 같은 id를 받아, 떼었다 다시 붙여도 그 페이지의 기록(<data>/페이지/<id>/)을 그대로 찾는다.
 const pageIdOf = (kind, key) => kind === 'tool' ? 't' + hashOf(`${key.work}/${key.name}`).slice(0, 16) : kind === 'sample' ? 's' + hashOf(key).slice(0, 16) : null
@@ -319,6 +319,18 @@ class School {
     if (duty.due && !realDay(duty.due)) throw new WorkError('마감 날짜를 다시 골라 주세요.')
     this.#keepDuties(old ? list : [...list, duty])
   }
+  // 학교가 나눠 맡긴 업무(업무분장). 마감이 없고 한 해 내내 같아 목록에 섞지 않고 교사가 적은 글 그대로 둔다. 맡은 일처럼 교사가 물을 때만 가려 읽는다.
+  charge() { const file = path.join(this.data, '업무분장.txt'); return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '' }
+  keepCharge(text) {
+    const file = path.join(this.data, '업무분장.txt'), clean = String(text).replace(/\r\n?/g, '\n').trim()
+    if (clean.length > 4000) throw new WorkError('업무분장은 4,000자까지 적을 수 있습니다.')
+    fs.writeFileSync(file + '.tmp', clean); fs.renameSync(file + '.tmp', file)
+  }
+  // 업무분장표 파일의 줄들. 교사가 고를 때까지 화면에만 보이고 저장하지 않는다.
+  async readCharge(file) {
+    const {rows} = await document({do: 'charges', path: file}).catch(error => { throw error instanceof WorkError && error.message === '문서를 처리하지 못했습니다.' ? new WorkError('업무분장표를 읽지 못했습니다. 표에서 맡은 업무를 복사해 붙여 넣어 주세요.') : error })
+    return rows
+  }
   dropDuty(id) { this.#keepDuties(this.duties().filter(d => d.id !== id)) }
   #keepDuties(list) { const file = path.join(this.data, '맡은 일.json'); fs.writeFileSync(file + '.tmp', JSON.stringify(list, null, 1)); fs.renameSync(file + '.tmp', file) }
   // 왼쪽 목록 "내 페이지"에 붙인 것과 그 차례. base는 기본 메뉴(key = 메뉴 단추 id)의 바로가기, tool은 내 도구(key = 일 id와 도구 파일 이름)의 바로가기다.
@@ -328,8 +340,9 @@ class School {
     if (!fs.existsSync(file)) return []
     let list
     try { list = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { throw new WorkError('내 페이지 목록 파일을 읽지 못했습니다. 파일은 고치지 않고 그대로 두었습니다.') }
-    return list.map(p => ({...p, id: pageIdOf(p.kind, p.key) || p.id})) // 앞 판에서 붙인 도구 페이지도 지금의 id로 읽는다
+    return list.map(p => ({...p, id: pageIdOf(p.kind, p.key) || p.id})).filter(p => this.#stays(p.kind, p.id)) // 앞 판에서 붙인 도구 페이지도 지금의 id로 읽는다
   }
+  #stays(kind, id) { return kind !== 'sample' || this.hasPageStore(id) } // 업무 견본은 적어 둔 기록이 있을 때만 남는다
   keepPages(list) {
     this.pages() // 읽지 못하는 파일은 덮어쓰지 않는다
     if ([].concat(list || []).length > 60) throw new WorkError('페이지는 60개까지 붙일 수 있습니다. 쓰지 않는 페이지를 먼저 떼어 주세요.')
@@ -338,6 +351,7 @@ class School {
       const key = ['base', 'sample'].includes(kind) ? String(p.key) : kind === 'tool' ? {work: String(p.key?.work || ''), name: String(p.key?.name || '')} : null
       if (kind === 'base' && !BASES.includes(key) || kind === 'sample' && !SAMPLES.includes(key) || kind === 'tool' && !(key.work && /\.html$/i.test(key.name)) || !key || !name) throw new WorkError('붙일 수 없는 페이지입니다.')
       const id = pageIdOf(kind, key) || (/^[\w-]{1,40}$/.test(p.id || '') && !seen.has(p.id) ? p.id : randomUUID())
+      if (!this.#stays(kind, id)) throw new WorkError('붙일 수 없는 페이지입니다.')
       if (seen.has(id)) throw new WorkError('이미 붙인 페이지입니다.')
       seen.add(id)
       return {id, kind, key, name}
@@ -354,7 +368,7 @@ class School {
     const root = path.join(this.data, '페이지'), on = new Set(this.pages().map(p => p.id))
     if (!fs.existsSync(root)) return []
     return fs.readdirSync(root).filter(id => /^[ts][0-9a-f]{16}$/.test(id) && !on.has(id)).flatMap(id => {
-      try { const {kind, key, name} = JSON.parse(fs.readFileSync(path.join(root, id, '정보.json'), 'utf8')); return pageIdOf(kind, key) === id ? [{id, kind, key, name}] : [] } catch { return [] }
+      try { const {kind, key, name} = JSON.parse(fs.readFileSync(path.join(root, id, '정보.json'), 'utf8')); return pageIdOf(kind, key) === id && this.#stays(kind, id) ? [{id, kind, key, name}] : [] } catch { return [] }
     })
   }
   // 도구·견본 페이지의 기록. 페이지마다 따로 두어 일을 지워도 남고, 다른 페이지나 도구는 읽지 못한다. AI에게는 주지 않는다.

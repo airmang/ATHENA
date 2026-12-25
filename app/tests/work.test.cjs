@@ -414,6 +414,16 @@ test('세특은 근거 없는 행 확인과 관리 폴더 내보내기, 머리�
   assert.throws(() => works.sure({id, name, row: bad, on: true}), /근거/)
   works.sure({id, name, row: good, on: true})
   await assert.rejects(works.saveSure({id, name, n: 1}, works.file(id, name)), /폴더/)
+  const form = path.join(works.folder(work), '..', '양식.xlsx'), target = path.join(works.folder(work), '..', '채움.xlsx') // 나이스에서 받은 양식에 채우기
+  execFileSync(python, ['-X', 'utf8', '-c', 'import sys; from openpyxl import Workbook; b=Workbook(); s=b.active; s.append(["학년","학생개인번호","과목","반/번호","성명","세부능력 및 특기사항"]); s.append(["2","1000000001","가상 과목","1/1","가상가",None]); s.append(["2","1000000002","가상 과목","1/2","가상나","전에 쓴 글"]); b.save(sys.argv[1])', form])
+  works.inside = file => file === works.file(id, name)
+  const {mark, ...plan} = await works.saveSure({id, name, n: 1}, '', form)
+  assert.deepEqual(plan, {filled: 1, subject: '가상 과목', replaced: [], missing: []})
+  assert.equal(fs.existsSync(target), false)
+  await assert.rejects(works.saveSure({id, name, n: 1}, target, form, '다른 양식'), /바뀌어/)
+  assert.equal(fs.existsSync(target), false)
+  assert.equal((await works.saveSure({id, name, n: 1}, target, form, mark)).filled, 1)
+  assert.equal(execFileSync(python, ['-X', 'utf8', '-c', 'import sys; from openpyxl import load_workbook; print([r[5].value for r in load_workbook(sys.argv[1]).active][1:])', target]).toString().trim(), "['발표함.', '전에 쓴 글']")
   const file = works.file(id, name)
   execFileSync(python, ['-c', 'import sys; from openpyxl import load_workbook; b=load_workbook(sys.argv[1]); b.active["C1"]="내용"; b.save(sys.argv[1])', file])
   works.absorb(work)
@@ -1387,6 +1397,18 @@ test('앱이 쓴 안내문의 낱말이 가린 말과 같아도 막히지 않고
     await works.say(work.id, '다시').catch(() => {})
     assert.deepEqual([sent.length, work.state], [before, 'failed'], key); assert.match(work.messages.at(-1).text, /가리지 못한 말이 있어/)
   }
+})
+test('사본을 다시 가리다 새로 안 이름이 다른 사본에 또 있으면 깨끗해질 때까지 다시 가리고, 끝내 남으면 보내지 않는다', async t => {
+  const works = setup(t), files = [1, 2].map(n => path.join(works.root, `점검 ${n}.txt`)); files.forEach((file, n) => fs.writeFileSync(file, `지하 기계실 점검 ${n + 1}권. 연락처 010-0000-000${n + 1}${n ? '' : '\n김민준 학생\n3월 2일 상담에서 우울하다고 말함'}`))
+  let sent = 0, dirty = 2; works.answer = async () => { sent++; return '읽었습니다.\n[분류] 시설 | 점검' }
+  const check = works.guard.check.bind(works.guard)
+  works.guard.check = async (scope, texts, placed = []) => placed.length && dirty-- > 0 ? {left: [`f${dirty === 0 ? 0 : placed.length - 1}`]} : check(scope, texts, placed) // 1권을 다시 가리니 2권이, 2권을 다시 가리니 1권이 걸리는 때처럼 두 번 거듭 남는다
+  const {work, done} = works.start('기록을 읽어 줘', files); await done
+  assert.equal(work.state, 'done', work.messages.at(-1).text); assert.equal(sent, 1)
+  assert.deepEqual(Object.values(work.desk.sources).sort(), files.map(f => path.basename(f))); assert.deepEqual(fs.readdirSync(works.desk(work, '자료')).sort(), files.map(f => path.basename(f))) // 사본이 겹쳐 남지 않는다
+  const kept = JSON.parse(fs.readFileSync(works.folder(work, '보낸 것', '1.json'), 'utf8')); assert.deepEqual(kept.files.map(f => f.name).sort(), files.map(f => path.basename(f))); assert.equal(work.messages[0].count.전화, 2); assert.equal(work.messages[0].sensitive, true) // 다시 가리지 않은 것도 보낸 내용에 남는다
+  dirty = Infinity; const again = works.start('기록을 읽어 줘', files); await again.done
+  assert.equal(again.work.state, 'failed'); assert.match(again.work.messages.at(-1).text, /가리지 못한 자료가 있어/); assert.equal(sent, 1)
 })
 test('안내문은 끼워 넣은 값을 하나도 빠뜨리지 않고 점검할 글로 알린다', () => {
   const prompts = require('../prompts.cjs'), values = [], v = name => { values.push(`값${name}`); return `값${name}` }
@@ -3162,7 +3184,7 @@ test('다른 PC로 옮기기: 암호로 잠근 파일 하나로 일, 배운 것,
   const file = path.join(old.root, '..', '..', '옮기기.athena'), home = w => w.hermes.home()
   fs.mkdirSync(path.join(home(old), 'memories'), {recursive: true}); fs.writeFileSync(path.join(home(old), 'memories', 'MEMORY.md'), '가정통신문은 경어체로 쓴다')
   fs.writeFileSync(path.join(home(old), 'auth.json'), '옛 PC 로그인'); fs.writeFileSync(path.join(home(fresh), 'auth.json'), '새 PC 로그인')
-  fs.writeFileSync(path.join(old.root, '..', '학교 AI.json'), '{"url":"http://10.0.0.1/v1","key":"k","model":"m"}'); fs.writeFileSync(path.join(old.root, '..', '학사일정.json'), '{"key":"나이스키"}'); old.school.keepDuty({text: '수행평가 계획 제출', due: '2027-03-19'}); old.school.keepPages([{kind: 'base', key: 'clock', name: '시간표'}]); old.timed.keep({text: '주간 학습 안내 초안', kind: 'daily', time: '08:00'}, 'chatgpt')
+  fs.writeFileSync(path.join(old.root, '..', '학교 AI.json'), '{"url":"http://10.0.0.1/v1","key":"k","model":"m"}'); fs.writeFileSync(path.join(old.root, '..', '학사일정.json'), '{"key":"나이스키"}'); old.school.keepDuty({text: '수행평가 계획 제출', due: '2027-03-19'}); old.school.keepCharge('정보부 기획'); old.school.keepPages([{kind: 'base', key: 'clock', name: '시간표'}]); old.timed.keep({text: '주간 학습 안내 초안', kind: 'daily', time: '08:00'}, 'chatgpt')
   fs.mkdirSync(path.join(old.root, '..', '지운 것')); fs.writeFileSync(path.join(old.root, '..', '지운 것', '옛 양식.hwpx'), 'x')
   await assert.rejects(move.pack(old, file, '짧은암호', '0.1.0'), /8자/)
   old.hermes.stop = async () => {}
@@ -3190,6 +3212,7 @@ test('다른 PC로 옮기기: 암호로 잠근 파일 하나로 일, 배운 것,
   assert.equal(fs.readFileSync(path.join(home(next), 'auth.json'), 'utf8'), '새 PC 로그인')
   assert.equal(fs.readFileSync(path.join(data, '학사일정.json'), 'utf8'), '{"key":"나이스키"}')
   assert.deepEqual(next.school.duties().map(d => d.text), ['수행평가 계획 제출'])
+  assert.equal(next.school.charge(), '정보부 기획')
   assert.deepEqual(next.school.pages().map(p => p.name), ['시간표']) // 내 페이지도 함께 간다
   assert.deepEqual(next.timed.list().map(s => [s.text, s.on]), [['주간 학습 안내 초안', false]]) // 정해 둔 때는 꺼진 채로 들어온다
   for (const name of ['학교 AI.json', '지운 것', '학사일정.json.옮기기 전', '학교 양식.없던 것']) assert.ok(!fs.existsSync(path.join(data, name)), name) // 학교 AI 주소와 지운 것은 가지 않고, 바꾸다 둔 것도 남지 않는다
@@ -3385,6 +3408,92 @@ test('내 페이지는 기본 메뉴와 내 도구만 붙이고, 이름·차례�
   fs.writeFileSync(file, '{깨짐'); assert.throws(() => school.pages(), WorkError); assert.throws(() => school.keepPages([]), WorkError)
   assert.equal(fs.readFileSync(file, 'utf8'), '{깨짐')
 })
+test('AI가 대화로 앱의 설정과 목록을 바꾸고, 말투와 지우기, 자료나 웹을 읽은 대화에서는 교사에게 먼저 묻는다', async t => {
+  const works = setup(t), main = works.get('main'); let script, settled = 0
+  const prefs = {mode: 'light', theme: 'inkgold', font: 'hahmlet', zoom: 1, notify: true, awake: true, confirm: false, close: '', summon: true, quick: true, login: null, share: true, agreed: ['chatgpt']}, opened = [], named = []
+  works.app = {prefs: () => prefs, setPrefs: next => Object.assign(prefs, next), open: name => opened.push(name), faces: {list: () => [{seat: 'athena', role: '아테나', name: '', mine: false}], name: (...a) => named.push(a), clear() {}}}
+  works.on('settings', () => settled++)
+  await works.hub.open(works.desk(main, '앱.json'), 'main')
+  works.answer = async (work, prompt) => script(work, prompt)
+  const see = (what, id = 'main') => works.hub.answer({do: 'app', what}, id), set = (what, change, id = 'main') => works.hub.answer({do: 'app', what, change}, id)
+  works.school.keepDuty({text: '김민준 학부모 상담', due: '2027-03-12'})
+  script = async () => {
+    // 되돌리기 쉬운 것은 메인 대화에서 바로 바뀐다
+    assert.match(await see('화면'), /mode \| 화면 밝기 \| light 밝게/); assert.match(await set('화면', {mode: 'dark', zoom: 1.1}), /^바꿨다/); assert.equal(prefs.mode, 'dark'); assert.equal(prefs.zoom, 1.1)
+    for (const bad of [{share: false}, {mode: 'pink'}, {agreed: 'claude'}, {login: true}, {}]) await assert.rejects(set('화면', bad), WorkError)
+    assert.match(await set('AI', {effort: 'high'}), /깊게/); assert.equal(works.effort, 'high')
+    await assert.rejects(set('AI', {ai: 'claude'}), /연결되지 않은|동의/); await assert.rejects(set('AI', {model: '없는-모델'}), WorkError)
+    // 맡은 일은 이름을 가려 보이고, 가린 표시로 고쳐도 진짜 이름으로 적힌다
+    const list = await see('맡은 일'), id = list.match(/^([0-9a-f]{8}) \|/)[1]; assert.match(list, /\[학생1\] 학부모 상담/); assert.doesNotMatch(list, /김민준/)
+    await set('맡은 일', {id, text: '[학생1] 어머니 상담', done: true}); assert.equal(works.school.duties()[0].text, '김민준 어머니 상담'); assert.ok(works.school.duties()[0].done)
+    await assert.rejects(set('맡은 일', {id, text: '[학생77] 상담'}), /준 적 없는/); await assert.rejects(set('맡은 일', {text: '보고', due: '다음 주'}), /날짜/)
+    assert.match(await set('화면 열기', {name: 'names'}), /열어/); assert.deepEqual(opened, ['names']); await assert.rejects(set('화면 열기', {name: 'wipe'}), /없는 화면/)
+    await set('아바타', {seat: 'athena', name: '테나'}); assert.deepEqual(named, [['athena', '테나']])
+    await assert.rejects(see('개인정보 보호'), /가운데 하나/); await assert.rejects(see('constructor'), /가운데 하나/)
+    assert.equal(main.changes, undefined)
+    // 말투, 예약, 지우기는 메인 대화에서도 묻는다
+    const soul = works.hermes.soulText().text, next = soul.replace('늘 한국어로, 존댓말로 쓴다.', '늘 한국어로, 반말로 쓴다.')
+    assert.notEqual(next, soul); assert.match(await set('말투', {text: next}), /아직 바꾸지 않았다/); await set('말투', {text: next + '\n- 짧게.'}); await set('말투', {text: next})
+    await assert.rejects(set('말투', {text: '김민준 학생의 연락처는 010-1234-5678이다.'}), /저장하지 않았습니다/)
+    assert.match(await set('맡은 일', {id, delete: true}), /아직 바꾸지 않았다/); assert.equal(works.school.duties().length, 1)
+    await set('예약', {text: '김민준 상담 자료 정리', kind: 'weekly', time: '08:00', days: ['월', '수']}); await assert.rejects(set('예약', {text: '보고', kind: 'daily', time: '8시'}), /틀린/)
+    assert.deepEqual(works.timed.list(), []); return '물어봤습니다.'
+  }
+  await works.say('main', '설정 좀 바꿔 줘'); assert.equal(main.state, 'done', main.messages.at(-1).text)
+  assert.deepEqual(main.changes.map(c => c.what), ['말투', '맡은 일', '예약'])
+  assert.deepEqual(main.changes[0].diff, [{was: '- 늘 한국어로, 존댓말로 쓴다.', now: ''}, {was: '', now: '- 늘 한국어로, 반말로 쓴다.'}])
+  const [tone, drop, timed] = main.changes; main.session = 'old'
+  await works.change({id: 'main', ask: tone.id}); assert.match(works.hermes.soulText().text, /반말로/); assert.equal(main.session, null); assert.equal(main.recap, true) // 하던 대화도 새 말투로 잇는다
+  await works.change({id: 'main', ask: drop.id, no: true}); assert.equal(works.school.duties().length, 1)
+  // 예약은 상자를 눌러도 예약한 일 화면과 같은 "예약 전 확인"을 거쳐야 들어간다
+  await assert.rejects(works.change({id: 'main', ask: timed.id}), /확인해/); assert.deepEqual(works.timed.list(), [])
+  const agree = async ask => { const {text, hide, free} = ask.look; return {hide, free, seal: (await works.check({text, hide, free})).seal} }
+  await works.change({id: 'main', ask: timed.id, seen: await agree(timed)}); assert.deepEqual(works.timed.list().map(s => [s.text, s.kind, s.days, s.protect, Boolean(s.checked)]), [['김민준 상담 자료 정리', 'weekly', [1, 3], true, true]])
+  assert.equal(main.changes, undefined); await assert.rejects(works.change({id: 'main', ask: tone.id}), /이미 답한/); assert.ok(settled > 5)
+  // 웹을 읽은 메인 대화와 보호를 켠 일은 바로 바꾸지 않는다. 보호를 끈 일은 바로 바꾼다
+  main.web = true; script = () => set('화면', {mode: 'system'}); await works.say('main', '바꿔 줘'); assert.equal(prefs.mode, 'dark'); assert.equal(main.changes[0].what, '화면')
+  script = work => set('화면', {mode: 'light'}, work.id)
+  const on = works.start('밝게 해 줘'); await on.done; assert.equal(prefs.mode, 'dark'); assert.equal(on.work.changes.length, 1)
+  const off = works.start('밝게 해 줘', [], {protect: false}); await off.done; assert.equal(prefs.mode, 'light'); assert.equal(off.work.changes, undefined)
+  // 물은 뒤에 말투가 바뀌었으면 덮지 않는다
+  script = work => set('말투', {text: works.hermes.soulText().text + '\n- 더 짧게.'}, work.id); const late = works.start('더 짧게'); await late.done
+  await works.saveSoul('선생님이 직접 고친 글'); await assert.rejects(works.change({id: late.work.id, ask: late.work.changes[0].id}), /바뀐 것이 있어/); assert.equal(works.hermes.soulText().text, '선생님이 직접 고친 글')
+})
+test('대화로 바꾸는 상자는 보인 그대로만 하고, 여러 번 말한 것을 모으며, 가린 이름이 말투나 예약, 다른 일로 새지 않는다', async t => {
+  const works = setup(t), main = works.get('main'), prefs = {mode: 'light', font: 'hahmlet', zoom: 1, notify: true, agreed: []}; let script
+  works.app = {prefs: () => prefs, setPrefs: next => Object.assign(prefs, next), open() {}, faces: {list: () => []}}
+  await works.hub.open(works.desk(main, '앱.json'), 'main'); works.answer = async (work, prompt) => script(work, prompt)
+  const see = (what, id = 'main') => works.hub.answer({do: 'app', what}, id), set = (what, change, id = 'main') => works.hub.answer({do: 'app', what, change}, id)
+  const say = async job => { script = async () => { await job(); return '했습니다.' }; await works.say('main', '바꿔 줘'); assert.equal(main.state, 'done', main.messages.at(-1).text) }
+  const agree = async ({text, hide, free}) => ({hide, free, seal: (await works.check({text, hide, free})).seal})
+  // 글자가 아닌 값만 있어도 바뀐다
+  await say(() => set('화면', {notify: false})); assert.equal(prefs.notify, false)
+  // 가린 표시는 말투에 넣지 않는다. 말투는 다른 일에도 가리지 않고 간다
+  works.school.keepDuty({text: '김민준 학부모 상담'}); works.school.keepDuty({text: '옛 일'})
+  await say(async () => { await see('맡은 일'); await assert.rejects(set('말투', {text: works.hermes.soulText().text + '\n- [학생1]에게는 다정하게.'}), /가린 표시/); await assert.rejects(set('맡은 일', {text: '가'.repeat(81)}), /80자/) })
+  assert.equal(main.changes, undefined)
+  // 물은 뒤에 교사가 고친 것은 지우지 않는다
+  await say(async () => { const id = (await see('맡은 일')).match(/([0-9a-f]{8}) [^\n]*옛 일/)[1]; await set('맡은 일', {id, delete: true}) })
+  const old = works.school.duties().find(d => d.text === '옛 일'); works.school.keepDuty({id: old.id, text: '새로 고친 일'})
+  await assert.rejects(works.change({id: 'main', ask: main.changes[0].id}), /바뀐 것이 있어/); assert.ok(works.school.duties().some(d => d.text === '새로 고친 일')); await works.change({id: 'main', ask: main.changes[0].id, no: true})
+  // 웹을 읽은 대화는 요약으로 이어도 계속 묻고, 나누어 말한 것은 상자 하나로 모인다
+  main.web = main.messages.length; await say(() => {}); for (let n = 0; n < 7; n++) await say(() => {})
+  await works.saveSoul('새 말투')
+  await say(async () => { await set('화면', {mode: 'dark'}); await set('화면', {font: 'sans'}) }); assert.equal(prefs.mode, 'light'); assert.equal(main.changes.length, 1)
+  await works.change({id: 'main', ask: main.changes[0].id}); assert.equal(prefs.mode, 'dark'); assert.equal(prefs.font, 'sans')
+  main.messages.push({who: 'teacher', text: '긴 말 '.repeat(4000)}); await say(() => set('화면', {mode: 'light'})); assert.equal(prefs.mode, 'light') // 요약에도 옮겨지지 않을 만큼 오래됐으면 다시 바로 바꾼다
+  // 교사가 가리기로 한 말은 예약에서도 가린다
+  const other = works.start('별빛천사 상담 정리', [], {hide: ['별빛천사']}); script = () => '했습니다.'; await other.done
+  await say(() => set('예약', {text: '별빛천사 상담 기록 정리', kind: 'daily', time: '08:00'}))
+  const ask = main.changes[0]; assert.deepEqual(ask.look.hide, ['별빛천사']); await works.change({id: 'main', ask: ask.id, seen: await agree(ask.look)})
+  const [s] = works.timed.list(); assert.deepEqual(s.hide, ['별빛천사'])
+  // 켜고 끄기도 묻고, 글자로 온 값은 받지 않는다
+  await say(async () => { await assert.rejects(set('예약', {id: s.id, on: 'false'}), /true나 false/); await set('예약', {id: s.id, on: false}) })
+  assert.ok(works.timed.list()[0].on); await works.change({id: 'main', ask: main.changes[0].id}); assert.equal(works.timed.list()[0].on, false)
+  // 보호를 끈 일에는 보호를 켠 예약의 글을 주지 않는다
+  let seen; script = async work => { seen = await see('예약', work.id); return '봤습니다.' }; await works.start('예약 보여 줘', [], {protect: false}).done
+  assert.match(seen, /매일 08:00/); assert.doesNotMatch(seen, /별빛천사/)
+})
 test('메인 대화는 교사가 적어 둔 맡은 일을 물은 기간만, 이름을 가려 읽는다', async t => {
   const works = setup(t), main = works.get('main'); let script
   await works.hub.open(works.desk(main, '앱.json'), 'main')
@@ -3396,6 +3505,11 @@ test('메인 대화는 교사가 적어 둔 맡은 일을 물은 기간만, 이�
     assert.match(week, /2027-03-02 \| 지난 보고\n2027-03-12 \| \[학생1\] 학부모 상담$/); assert.doesNotMatch(week, /김민준|수행평가|동아리|끝낸 일/)
     const all = (await ask(works, 'duties_read', {})).ok; assert.match(all, /2027-03-19 \| 수행평가 계획 제출\n마감 없음 \| 동아리 편성$/); assert.doesNotMatch(all, /김민준|끝낸 일/)
     assert.match((await ask(works, 'duties_read', {until: '2027-03-01'})).ok, /남은 일이 없다/)
+    works.school.keepCharge(' 정보부: 학교 홈페이지 관리\r\n담당 교사 김민준 / 1학년 3반 담임\n')
+    assert.equal(works.school.charge(), '정보부: 학교 홈페이지 관리\n담당 교사 김민준 / 1학년 3반 담임')
+    const mine = (await ask(works, 'duties_read', {})).ok; assert.match(mine, /^업무분장[^\n]*\n정보부: 학교 홈페이지 관리\n담당 교사 \[[^\]]+\] \/ 1학년 3반 담임/m); assert.match(mine, /동아리 편성$/); assert.doesNotMatch(mine, /김민준/)
+    assert.doesNotMatch((await ask(works, 'duties_read', {until: '2027-03-14'})).ok, /홈페이지/) // 기간을 물으면 업무분장은 보내지 않는다
+    assert.throws(() => works.school.keepCharge('가'.repeat(4001)), WorkError); works.school.keepCharge(''); assert.equal(works.school.charge(), '')
     const day = (await ask(works, 'duties_read', {since: '2027-03-12', until: '2027-03-12'})).ok; assert.match(day, /\[학생1\] 학부모 상담$/); assert.doesNotMatch(day, /지난 보고/)
     for (const bad of [{until: '다음 주'}, {until: '2027-02-30'}, {since: '3월'}]) assert.match((await ask(works, 'duties_read', bad)).error, /날짜/)
     return '이번 주에는 [학생1] 학부모 상담이 있습니다.'
@@ -3743,9 +3857,18 @@ test('말로 만든 화면 도구는 코드에 실명 없이 판으로 올라가
   // 앞 판에서 붙인 도구 페이지(무작위 id)도 지금의 id로 읽는다
   fs.writeFileSync(path.join(works.root, '..', '페이지.json'), JSON.stringify([{id: 'a6945989-7da8-4a7d-8594-effacb02c866', kind: 'tool', key: page.key, name: '옛것'}]))
   assert.equal(works.school.pages()[0].id, page.id)
+  // 앞 판에서 기본 도구로 붙인 업무 견본은 적어 둔 기록이 있을 때만 남는다. 새로 붙이지는 못한다
+  const asSample = {kind: 'sample', key: '상담 기록', name: '상담 기록'}, sampleId = works.school.pageIdOf('sample', asSample.key), listed = path.join(works.root, '..', '페이지.json')
+  const info = path.join(works.root, '..', '페이지', sampleId, '정보.json'); fs.mkdirSync(path.dirname(info), {recursive: true}); fs.writeFileSync(info, JSON.stringify(asSample))
+  assert.throws(() => works.keepPages([asSample]), /붙일 수 없는/)
+  fs.writeFileSync(listed, JSON.stringify([{id: sampleId, ...asSample}, {id: page.id, kind: 'tool', key: page.key, name: '다시'}]))
+  assert.deepEqual(works.school.pages().map(p => p.name), ['다시']); assert.deepEqual(works.school.detachedPages(), []); assert.throws(() => works.toolSource({page: sampleId}), /떼어 낸/)
+  works.school.keepPageStore(sampleId, {counsel: '{"students":[]}'})
+  assert.deepEqual(works.school.pages().map(p => p.name), ['상담 기록', '다시'])
+  works.keepPages([]); assert.ok(works.school.detachedPages().some(p => p.id === sampleId)) // 떼어도 다시 붙일 수 있다
+  const sample = works.keepPages([{kind: 'tool', key: page.key, name: '다시'}, asSample])[1]
   // 견본은 앱이 갖고 온 코드를 띄우고, 기록은 그 페이지에만 둔다
-  const sample = works.keepPages([{kind: 'tool', key: page.key, name: '다시'}, {kind: 'sample', key: '상담 기록', name: '상담 기록'}])[1]
-  const opened = works.toolSource({page: sample.id}); assert.match(opened.html, /<title>상담 기록<\/title>/); assert.deepEqual(opened.store, {})
+  const opened = works.toolSource({page: sample.id}); assert.match(opened.html, /<title>상담 기록<\/title>/); assert.deepEqual(opened.store, {counsel: '{"students":[]}'})
   // 견본이라는 표시는 앱이 붙인다. 이것이 있어야 명단을 읽고 새 일로 넘길 수 있고, AI가 짠 도구에는 붙지 않는다(tool-box.cjs)
   assert.equal(opened.sample, true); assert.equal(works.toolSource({page: page.id}).sample, undefined)
   for (const key of ['상담 기록', '제출물 확인', '관찰 기록', '세특 점검']) { const html = works.school.sample(key); assert.match(html, new RegExp(`<title>${key}</title>`)); assert.doesNotMatch(html, /\/\*공통/); assert.match(html, /const fromRoster|function fromRoster/); assert.match(html, /ul\.names/) }

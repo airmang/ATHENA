@@ -4,6 +4,7 @@ import io
 import json
 import re
 import zipfile
+from html import unescape
 from pathlib import Path
 
 import pytest
@@ -751,6 +752,113 @@ def test_엑셀은_도형과_번호로_된_시트_이름을_지키며_가리고_
     assert back.sheetnames == ["10203", "모음"] and back["모음"]["A1"].value == "='10203'!B2+1"
     assert [[c.value for c in row] for row in back["10203"]["A2:C4"]] == [["김민준", 10203, "확인함"], ["이서연", 10204, None], ["합계", "=SUM(B2:B3)", None]]
     assert cells.drawn((tmp_path / "c.xlsx").read_bytes()) == ["담당 김민준 확인"]
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_합친_칸_밑에_남은_이름과_전화도_가리고_되돌린다(tmp_path, shared):
+    import privacy
+    book = office_book()
+    for row in (["번호", "이름", "메모"], [1, "김가온", "끝"], [2, "이나래", "표지율 어머니 010-1234-5678 상담"], [3, "박다온", "끝"]):
+        book.active.append(row)
+    source, copies, back = tmp_path / "상담.xlsx", tmp_path / "ai", tmp_path / "복원.xlsx"
+    book.save(source)
+    parts, sheet = cells._parts(source.read_bytes()), "xl/worksheets/sheet1.xml"
+    if shared:  # 엑셀은 글을 따로 모아 두고 칸에는 차례만 적는다. openpyxl은 칸에 바로 적는다
+        words = re.findall(rb"<is>(.*?)</is>", parts[sheet])
+        parts[sheet] = re.sub(rb't="inlineStr"><is>(.*?)</is>', lambda m: b't="s"><v>%d</v>' % words.index(m[1]), parts[sheet])
+        parts["xl/sharedStrings.xml"] = b'<sst xmlns="%s">%s</sst>' % (cells.MAIN[1:-1].encode(), b"".join(b"<si>%s</si>" % word for word in words))
+        folder = b"application/vnd.openxmlformats-officedocument.spreadsheetml."
+        parts["[Content_Types].xml"] = parts["[Content_Types].xml"].replace(b"</Types>", b'<Override PartName="/xl/sharedStrings.xml" ContentType="%ssharedStrings+xml"/></Types>' % folder)
+        parts["xl/_rels/workbook.xml.rels"] = parts["xl/_rels/workbook.xml.rels"].replace(b"</Relationships>", b'<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>')
+    parts[sheet] = parts[sheet].replace(b"</sheetData>", b'</sheetData><mergeCells count="1"><mergeCell ref="B4:C4"/></mergeCells>')
+    source.write_bytes(cells._pack(parts))
+
+    def texts(path):
+        return unescape("\n".join(part.decode("utf-8", "ignore") for part in cells._parts(path.read_bytes()).values()))  # openpyxl은 한글을 &#48149;처럼 적는다
+    assert ("xl/sharedStrings.xml" in cells._parts(source.read_bytes())) == shared and "표지율 어머니 010-1234-5678" in texts(source)
+    table = str(tmp_path / "표.json")
+    made = copies / privacy.send(table, True, {}, [{"path": str(source), "name": source.name, "folder": str(copies)}])["files"][0]["name"]
+    assert not [word for word in ("김가온", "이나래", "박다온", "표지율", "010-1234-5678") if word in texts(made)]
+    privacy.receive(table, {}, [{"path": str(made), "target": str(back)}])
+    assert "표지율 어머니 010-1234-5678 상담" in texts(back)
+    from openpyxl import load_workbook
+    seen = [[[c.value for c in row] for row in load_workbook(path).active.iter_rows()] for path in (source, back)]
+    assert seen[0] == seen[1] and seen[0][3] == [2, "이나래", None]
+
+
+def test_합친_칸_밑에_숫자로_남은_학번도_가리고_되돌린다(tmp_path):
+    import privacy
+    from openpyxl import Workbook, load_workbook
+    book, source, table, back = Workbook(), tmp_path / "명단.xlsx", str(tmp_path / "표.json"), tmp_path / "복원.xlsx"
+    for row in (["학번", "이름", "점수"], [20317, "김가온", 81], [20318, "이나래", 92], [20319, "박다온", 75]):
+        book.active.append(row)
+    book.save(source)
+    parts, sheet = cells._parts(source.read_bytes()), "xl/worksheets/sheet1.xml"
+    parts[sheet] = parts[sheet].replace(b"</sheetData>", b'</sheetData><mergeCells count="1"><mergeCell ref="A3:A4"/></mergeCells>')
+    source.write_bytes(cells._pack(parts))
+    made = tmp_path / "ai" / privacy.send(table, True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "ai")}])["files"][0]["name"]
+    sent = cells._parts(made.read_bytes())[sheet].decode()
+    assert not re.search("2031[789]", sent) and all(f"<v>{score}</v>" in sent for score in (81, 92, 75)) and '<mergeCell ref="A3:A4"/>' in sent
+    privacy.receive(table, {}, [{"path": str(made), "target": str(back)}])
+    seen = [[[c.value for c in row] for row in load_workbook(io.BytesIO(cells.bare(path.read_bytes()))).active.iter_rows()] for path in (source, back)]
+    assert seen[0] == seen[1] and seen[0][3] == [20319, "박다온", 75]
+    assert [str(area) for area in load_workbook(back).active.merged_cells.ranges] == ["A3:A4"]
+
+
+def test_합친_칸을_풀어_읽어도_링크_주소와_옛_값이_이름이나_명단이_되지_않는다(tmp_path):
+    import privacy
+    import roster
+    from openpyxl import Workbook, load_workbook
+    book, source, table, back = Workbook(), tmp_path / "명단.xlsx", str(tmp_path / "표.json"), tmp_path / "복원.xlsx"
+    for row in (["학번", "이름", "점수"], [20317, "김가온", 81], [20318, "이나래", 92], ["설문", "박다온", 1]):
+        book.active.append(row)
+    book.active["D5"].hyperlink = "https://www.example.com/form"
+    book.active["E2"].hyperlink = "TEL:01012345678"
+    book.active["E2"].value = "전화 걸기"
+    book.save(source)
+    parts, sheet = cells._parts(source.read_bytes()), "xl/worksheets/sheet1.xml"
+    parts[sheet] = re.sub(rb'<c r="[BC]4".*?</c>', lambda m: m[0] if b"B4" in m[0] else b"", parts[sheet]).replace(b'ref="D5"', b'ref="A4:C5"').replace(b"</sheetData>", b'</sheetData><mergeCells count="1"><mergeCell ref="A4:C5"/></mergeCells >')
+    source.write_bytes(cells._pack(parts))
+    assert [person["name"] for person in roster.read(str(source))["people"]] == ["김가온", "이나래"]
+    made = tmp_path / "ai" / privacy.send(table, True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "ai")}])["files"][0]["name"]
+    sent = "".join(part.decode("utf-8", "ignore") for part in cells._parts(made.read_bytes()).values())
+    assert b"TEL:01012345678" in b"".join(parts.values()) and "01012345678" not in sent and "박다온" not in unescape(sent) and "https://www.example.com/form" in sent
+    privacy.receive(table, {}, [{"path": str(made), "target": str(back)}])
+    assert load_workbook(back).active["A4"].hyperlink.target == "https://www.example.com/form" and load_workbook(back).active["E2"].hyperlink.target == "TEL:01012345678" and "박다온" in unescape(cells._parts(back.read_bytes())[sheet].decode())
+
+
+def test_합친_칸_밑의_수식과_윗주가_붙은_글도_따로_읽는다(tmp_path):
+    from openpyxl import Workbook
+    book, path = Workbook(), tmp_path / "가.xlsx"
+    book.active.append(["이나래", 1])
+    book.save(path)
+    parts, sheet = cells._parts(path.read_bytes()), "xl/worksheets/sheet1.xml"
+    words = b"".join(f"<c {c}</c>".encode() for c in (
+        'r="A1" t="inlineStr"><is><t>010-1234-5678</t><rPh sb="0" eb="1"><t>0</t></rPh></is>', 'r="B1" t="str"><f>VLOOKUP(1,D1:E9,2,0)</f><v>표지율</v>',
+        'r="C1"><f>COUNTIF(D1:D9,"박다온")</f><v>20318</v>', 'r="D1"><v>20319</v>'))
+    parts[sheet] = f'<worksheet xmlns="{cells.MAIN[1:-1]}"><sheetData><row r="1">'.encode() + words + b'</row></sheetData><mergeCells count="1"><mergeCell ref="A1:D1"/></mergeCells></worksheet>'
+    found = cells.drawn(cells._pack(parts))
+    assert {"010-1234-5678", "0", "표지율", '=COUNTIF(D1:D9,"박다온")'} <= set(found)
+    assert not {"010-1234-56780", "20318", "20319"} & set(found)
+
+
+def test_조각난_윗주와_서식이_든_글의_이름도_가리고_되돌린다(tmp_path):
+    import privacy
+    from openpyxl import Workbook
+    book, path, back = Workbook(), tmp_path / "명단.xlsx", tmp_path / "복원.xlsx"
+    book.active.append(["이름"])
+    book.active.append(["이나래"])
+    book.save(path)
+    parts, sheet = cells._parts(path.read_bytes()), "xl/worksheets/sheet1.xml"
+    rich = '<is><r><rPr><b/></rPr><t>이나</t></r><r><t>래</t></r><rPh sb="0" eb="1"><t>이</t></rPh><rPh sb="1" eb="3"><t>나래</t></rPh></is>'
+    parts[sheet] = f'<worksheet xmlns="{cells.MAIN[1:-1]}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>이름</t></is></c></row><row r="2"><c r="A2" t="inlineStr">{rich}</c></row></sheetData></worksheet>'.encode()
+    path.write_bytes(cells._pack(parts))
+    table = str(tmp_path / "표.json")
+    made = tmp_path / "ai" / privacy.send(table, True, {}, [{"path": str(path), "name": path.name, "folder": str(tmp_path / "ai")}])["files"][0]["name"]
+    assert "나래" not in cells._parts(made.read_bytes())[sheet].decode()
+    privacy.receive(table, {}, [{"path": str(made), "target": str(back)}])
+    groups = [[t.text or "" for t in cells._xml(cells._parts(back.read_bytes())[sheet]).iter(cells.MAIN + "t") if (t.getparent().tag == cells.MAIN + "rPh") == above] for above in (False, True)]
+    assert ["".join(group) for group in groups] == ["이름이나래", "이나래"]
 
 
 def test_양식에_원래_적힌_표시는_되돌릴_때_실명이_되지_않는다(tmp_path):

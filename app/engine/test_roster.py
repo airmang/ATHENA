@@ -407,3 +407,31 @@ def test_이름을_푼_뒤_명단에_넣으면_지난_대화에서_이름만_부
     listed.write_text(json.dumps({"lists": [{"people": [{"name": "김민준"}]}]}, ensure_ascii=False), encoding="utf-8")
     roster.sweep([book], str(listed))
     assert "민준" not in privacy.send(book, True, {"text": "이어서 해 줘", "said": said}, [], roster=str(listed))["texts"]["said"]
+
+
+def test_charges(tmp_path):
+    """업무분장표: 합쳐진 부서 칸을 잇고, 머리글이 두 칸에 걸친 업무를 모두 읽는다."""
+    from openpyxl import Workbook
+    book = Workbook()
+    sheet = book.active
+    for row in (["2027학년도 업무 분장"], ["부서", "업무", "성명", "교과", "업무 분장", None, "대체자"],
+                ["교육\n정보부", "부장", "김가온", "정보", "NEIS 권한, 홈페이지", "컴퓨터실 관리", "이나래"],
+                [None, "정보방송계", None, None, "수능방송, 정보공시", None, None], ["1학년부", "부장", "박다온", "수학", "학년 업무 총괄", None, None]):
+        sheet.append(row)
+    sheet.merge_cells("E2:F2")
+    sheet.merge_cells("A3:A4")
+    book.save(tmp_path / "업무분장.xlsx")
+    assert roster.charges(str(tmp_path / "업무분장.xlsx"))["rows"] == [
+        {"place": "교육정보부 부장", "name": "김가온", "text": "NEIS 권한, 홈페이지, 컴퓨터실 관리"},
+        {"place": "교육정보부 정보방송계", "name": "", "text": "수능방송, 정보공시"},
+        {"place": "1학년부 부장", "name": "박다온", "text": "학년 업무 총괄"}]
+    # 순번이 있고, 한 사람의 업무가 여러 줄이며, 업무 값이 머리글과 같은 표
+    listed = tmp_path / "목록.csv"
+    listed.write_text("업무분장,,,\n순번,부서,성명,담당업무\n\n1,교무부,김가온,시간표 작성\n2,,,업무분장\n3,,이나래,\"성적 처리\n고사 운영\"\n", encoding="utf-8", newline="\r\n")
+    assert roster.charges(str(listed))["rows"] == [
+        {"place": "교무부", "name": "김가온", "text": "시간표 작성"}, {"place": "교무부", "name": "김가온", "text": "업무분장"},
+        {"place": "교무부", "name": "이나래", "text": "성적 처리\n고사 운영"}]
+    empty = tmp_path / "빈.csv"
+    empty.write_text("가,나\n1,2\n", encoding="utf-8")
+    with pytest.raises(roster.EditError, match="업무분장 표"):
+        roster.charges(str(empty))

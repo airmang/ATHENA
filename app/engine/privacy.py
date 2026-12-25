@@ -63,11 +63,12 @@ HEADS = {
     "계좌": re.compile(r"계좌"),
 }
 NAME_HEAD = re.compile(r"(?:이름|성명)$|^(?:학생|수강생|참가자|신청자|부원|조원|팀원|예금주|대출자|수상자|보호자|학부모|담임|담당교사|지도교사|인솔교사)(?:이름|성명|명)?(?:\(.*\))?$")
+_ID = r"(?!20\d\d(?:\s?학?년|\.\s?\d{1,2}\.))\d{4,12}(?!\d|[개명])"  # 2026학년도, 2026. 3. 2., 1000개는 번호가 아니다
 PATTERNS = [
     ("전화", re.compile(r"(?<!\d)\(?0(?:2|[3-6]\d|70|50\d)\)?[-. )]\s?\d{3,4}[-. ]\d{4}(?!\d)")),
     ("주민번호", re.compile(r"(?<![\d-])\d{6}\s?-\s?\d{7}(?!\d)")),
     ("계좌", re.compile(r"(?<![\d-])(?!\d{3}-\d{4}-\d{4}(?![\d-]))(?=(?:\d-?){10,})(?:\d{3,6}-\d{2,6}-\d{3,8}(?:-\d{1,6})?|\d{3,6}-\d{2,6}-\d{2}-\d{3,8})(?![\d-])")),
-    ("학번", re.compile(r"학번\s*[:：은는이]?\s*(?P<v>\d{4,12})(?!\d)")),
+    ("학번", re.compile(rf"(?:학번|학생\s?번호|개인\s?번호)\s*[은는이가을를]?\s*[:：=(-]?\s*(?P<v>{_ID}(?:\s?,\s?{_ID})*)")),
     ("주소", re.compile(r"(?:(?:[가-힣]{2,8}(?:특별시|광역시|특별자치시|특별자치도|도|시)|서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)\s+)?(?:[가-힣]{1,8}(?:시|군|구)\s+){1,2}(?:[가-힣]{1,8}(?:읍|면|동)\s+)?[가-힣\d]{1,10}(?:로|길)\s?\d+(?:번길\s?\d+)?(?:-\d+)?(?:\s?,?\s?[가-힣A-Za-z]{2,12}(?:(?:아파트|빌라|주택|오피스텔|맨션|타운|빌)|(?=\s?\d+(?:동|층|호))))?(?:\s?,?\s?\d+(?:동|층))?(?:\s?,?\s?\d+호)?")),
     ("번호", re.compile(r"(?<!\d)(?P<v>\d{1,2}반\s*\d{1,2}번)(?!째|\s*문)")),
     ("생년월일", re.compile(r"(?:생년월일|(?<!발)생일|출생\s?(?:날짜|일)?)(?:은|이)?\s*[:：]?\s*(?P<v>\d{2,4}[-./년]\s?\d{1,2}[-./월]\s?\d{1,2}일?|(?:19|20)?\d{6}(?!\d|-))")),
@@ -527,7 +528,9 @@ def _find_shapes(book: Book, text: str, bare: bool = True) -> None:
             book.add(value[1:] if value[0] == "(" and ")" not in value else value, PII.get(s["type"], s["type"]))
     for kind, pattern in (*PATTERNS, *(BARE if bare else [])):
         for m in pattern.finditer(text):
-            book.add(m.groupdict().get("v") or m[0], kind)
+            value = m.groupdict().get("v") or m[0]
+            for one in value.split(",") if kind == "학번" else [value]:  # 쉼표로 이어 적은 학번
+                book.add(one, kind)
     for m in BIRTH.finditer(text):
         book.add(m["v"], "생년월일")
 
@@ -656,6 +659,10 @@ DOES = re.compile(r"[가-힣](?:[을를게]|(?<!진)로|(?<![피가올])해) $")
 TAIL = re.compile(r"(?<=^[가-힣]{3})(?:이랑|에게|한테|은|는|이|가|을|를|과|와|의|랑|도|아|야)$")
 
 
+SEAT = re.compile(r"[1-3](?:0[1-9]|1\d|2[0-5])(?:0[1-9]|[1-4]\d)")  # 20315처럼 학년, 반, 번호를 이은 학번
+NUMBERS = re.compile(r".*번호?|no\.?", re.I)  # 번호를 적는 열의 머리글
+
+
 def _find_columns(book: Book, grid: list[list]) -> None:
     """절반 넘게 이름인 열은 나머지 칸도 이름으로 본다."""
     for c in range(max(map(len, grid), default=0)):
@@ -664,12 +671,17 @@ def _find_columns(book: Book, grid: list[list]) -> None:
         if len(names) >= 2 and len(names) * 2 > len(cells) and sum(v in book._real for v in names) * 2 >= len(names):
             for value in names:
                 book.add(value, "이름", _role(str(grid[0][c]) if c < len(grid[0]) else ""))
-            # 머리글 없이 이름 옆에 서로 다른 학번 꼴 번호만 있는 열
-            for side in (c - 1, c + 1):
-                beside = [row[side] for row in grid if 0 <= side < len(row) and row[side] not in (None, "")]
-                if len(beside) >= 2 and len({str(v) for v in beside}) == len(beside) and all(re.fullmatch(r"[1-3](?:0[1-9]|1\d|2[0-5])(?:0[1-9]|[1-4]\d)", str(v)) for v in beside):
-                    for v in beside:
-                        book.add(str(v), "학번", number=isinstance(v, (int, float)))
+            # 이름 곁에 사람마다 다른 학번 꼴 번호가 있는 열. 머리글이 "번호"면 이름이 적힌 줄의 반이 넘게, 머리글이 없으면 바로 옆 열이 모두 그 꼴일 때만 본다. "정산액"의 10120은 돈이다
+            for side in (c - 1, c + 1, c - 2, c + 2):
+                filled = [(str(row[c]).strip() if c < len(row) else "", str(row[side]).strip()) for row in grid if 0 <= side < len(row) and row[side] not in (None, "")]
+                head = [v for _, v in filled[:next((n for n, (name, _) in enumerate(filled) if name in book._real), 0)] if not SEAT.fullmatch(v)]
+                if not NUMBERS.fullmatch(re.sub(r"\s|\(.*?\)", "", head[-1])) if head else abs(side - c) > 1:
+                    continue
+                beside = [pair for pair in filled if not head or pair[0] in book._real]
+                seats = [pair for pair in beside if SEAT.fullmatch(pair[1])]
+                if len({v for _, v in seats}) == len(set(seats)) >= 2 and len(seats) * 2 > len(beside) and (head or seats == beside):
+                    for v in (row[side] for row in grid if side < len(row) and SEAT.fullmatch(str(row[side]).strip())):
+                        book.add(str(v).strip(), "학번", number=isinstance(v, (int, float)))
 
 
 def _find_people(book: Book, names: ner.Names, whole: bool) -> None:
@@ -798,6 +810,12 @@ def day(value):
     return value.date().isoformat() if hasattr(value, "date") and not (value.hour or value.minute or value.second) else value.isoformat(sep=" ") if hasattr(value, "date") else value.isoformat()
 
 
+def sheets(data: bytes) -> tuple:
+    """엑셀 문서와 시트마다의 표."""
+    book, saved = load_workbook(io.BytesIO(data)), load_workbook(io.BytesIO(data), data_only=True)
+    return book, [_grid(sheet, saved[sheet.title]) for sheet in book.worksheets]
+
+
 def _grid(sheet, saved) -> list[list]:
     """시트의 값. 빈 줄과 이어진 빈 열은 줄여서, 먼 곳에 값이 하나 있어도 커지지 않게 한다."""
     found = filled(sheet, saved)
@@ -906,9 +924,7 @@ def _extract(ext: str, name: str, data: bytes) -> tuple[list[str], list[list[lis
                 tables.append(grid)
         return [own_text(node) for node in _nodes(document).values()] + _aside(data), tables
     if ext == ".xlsx":
-        book, saved = load_workbook(io.BytesIO(data)), load_workbook(io.BytesIO(data), data_only=True)
-        more, inner = _inner(data)
-        grids = [_grid(sheet, saved[sheet.title]) for sheet in book.worksheets]
+        (book, grids), (more, inner) = sheets(xlsx.bare(data)), _inner(data)
         cells = [c for sheet in book.worksheets for c in sheet._cells.values()]
         words = [str(c.value) if isinstance(c.value, str) else c.value.text or "" for c in cells if isinstance(c.value, str) or hasattr(c.value, "text")]
         there = set(words)  # 수식이 만든 글은 저장된 값에만 있다
@@ -1090,7 +1106,7 @@ def convert(source: Path, change, number=None, data: bytes | None = None, final:
         titles = {t: new for t in load_workbook(io.BytesIO(data), read_only=True).sheetnames if (new := xml_change(t.replace("〔", "[").replace("〕", "]")).replace("[", "〔").replace("]", "〕")) != t}
         data = xlsx.rename(data, titles) if titles else data
         edits: dict[str, dict] = {}
-        for sheet in load_workbook(io.BytesIO(data)):
+        for sheet in load_workbook(io.BytesIO(xlsx.bare(data))):
             for cell in list(sheet._cells.values()) if hasattr(sheet, "_cells") else ():
                 value, new = cell.value, None
                 if isinstance(value, float) and value.is_integer():
@@ -1444,13 +1460,30 @@ def again(book_path: str, files: list[str]) -> list[str]:
     return changed
 
 
-# 답 글 속의 주소. 여기 든 표시는 되돌리지 않는다. 실명이 든 주소를 누르면 그 이름이 바깥으로 나간다(화면의 links와 같이 '|'에서 끊고, 그보다 넓게 잡는다).
-# 문서도 같게 하되, 글 조각마다 보므로 주소와 표시가 서로 다른 서식 조각에 있으면 알아보지 못한다(한계).
-LINKS = re.compile(r"((?:https?://|www\.|mailto:)[^\s<>\"'`|]+)", re.I)
+# 답 글 속의 주소. 여기 든 표시는 되돌리지 않는다. 실명이 든 주소를 누르면 그 이름이 바깥으로 나간다.
+# 화면은 맨 주소(rich.mjs의 links)와 마크다운 주소(marked)를 따로 읽고 서로 겹치기도 하므로, 주소가 시작될 수 있는 자리마다 화면이 읽는 만큼을 모두 찾아 그 어디에도 들지 않은 곳만 되돌린다.
+# 마크다운 주소에는 따옴표와 '|'도 들고 꺾쇠로 묶으면 빈칸도 든다. 괄호는 세 겹까지 짝을 맞추고 그보다 깊으면 빈칸까지 모두 주소로 본다.
+_SPACE = r"\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"  # 파이썬의 \s는 화면이 빈칸으로 보지 않는 글자까지 든다
+_HTTP = r"\t*".join("http") + r"\t*(?:s\t*)?\\?:"
+_INNER = r"\\.|[^\x00-\x20()\\]"
+LINKS = [re.compile(rule, re.I) for rule in (
+    rf"((?:https?\\?://|www\.|mailto\\?:)[^{_SPACE}<>\"'`|]+)",
+    r"(?=(<https?:[^\x00-\x20<>]*))",
+    rf"(?=\]\([{_SPACE}\ufeff>]*(<[\x00-\x20]*{_HTTP}(?:(?:\\.|[^\n<>\\])*|[^\n<>]*)>))",
+    rf"(?=\]\([{_SPACE}\ufeff>]*({_HTTP}(?:{_INNER}|\((?:{_INNER}|\((?:{_INNER}|\((?:{_INNER})*\))*\))*\)|\([^\x00-\x20]*)*))")]
+# 문서 속의 주소. 글 조각마다 보므로 주소와 표시가 서로 다른 서식 조각에 있으면 알아보지 못한다(한계).
+FILE_LINKS = re.compile(r"((?:https?://|www\.|mailto:)[^\s<>\"'`|]+)", re.I)
 
 
 def _outside_links(text: str, change) -> str:
-    return "".join(piece if n % 2 else change(piece) for n, piece in enumerate(LINKS.split(text) if LINKS.search(text) else [text]))
+    made, at = [], 0
+    for start, end in sorted(m.span(1) for rule in LINKS for m in rule.finditer(text)):
+        if end > at:
+            if start > at:
+                made.append(change(text[at:start]))
+            made.append(text[max(start, at):end])
+            at = end
+    return "".join([*made, change(text[at:])])
 
 
 def receive(book_path: str, texts: dict[str, str], files: list[dict]) -> dict:
@@ -1461,7 +1494,7 @@ def receive(book_path: str, texts: dict[str, str], files: list[dict]) -> dict:
         path = Path(file["path"])
         if path.suffix.lower() in READABLE:
             unknown.update(book.unknown("\n".join(extract(path)[0])))
-            made = convert(path, lambda text: _outside_links(text, lambda piece: book.unmask(piece, False)), lambda old, new: numbers.get(old, new), final=True)
+            made = convert(path, lambda text: "".join(piece if n % 2 else book.unmask(piece, False) for n, piece in enumerate(FILE_LINKS.split(text))), lambda old, new: numbers.get(old, new), final=True)
             if any(p.get("literal") for p in book.pairs):  # 먼저 되돌리면 "학생A"가 다시 실명으로 바뀐다
                 made = convert(path, book.unguard, data=made, final=True, literal=True)
             _write(Path(file["target"]), made)

@@ -69,7 +69,7 @@ try {
     }
 
     if (await page.isHidden('#addpage')) await page.click('#top [data-side=history]')
-    await page.click('#addpage'); await page.click('#pagepick [data-at="sample:상담 기록"]'); await page.waitForSelector('#pageview:not([hidden]) #toolbox:not([hidden])'); await page.waitForTimeout(500)
+    await page.click('#addpage'); await page.click('#pagepick [data-at="00000009/표.html"]'); await page.waitForSelector('#pageview:not([hidden]) #toolbox:not([hidden])'); await page.waitForTimeout(500)
     await tell(true); now = await look(); clear(now, '내 페이지'); await shot('내 페이지')
     check('알림이 도구 창 밑에 깔리지 않는다', () => assert.ok(now.tool.high > 0 && now.tool.bottom <= now.notice.top, `도구 아래 ${now.tool.bottom}, 알림 위 ${now.notice.top}`)); await tell(false)
 

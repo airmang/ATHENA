@@ -26,12 +26,14 @@ def work_tell(text: str, work: str = "", files: list[str] = []) -> str:
 
 @office.tool(server)
 def duties_read(since: str = "", until: str = "") -> str:
-    """교사가 맡은 일 화면에 직접 적어 둔 일과 마감 가운데 아직 끝내지 않은 것을 본다.
+    """교사가 맡은 일 화면에 직접 적어 둔 일과 마감 가운데 아직 끝내지 않은 것을 본다. since와 until을 둘 다 비우면 교사가 적어 둔 업무분장도 함께 온다.
     마감이 since(2027-03-15)부터 until(2027-03-19)까지인 일만 준다. 두 날을 포함한다. since를 비우면 마감이 지난 일도 함께 오고, 둘 다 비우면 마감을 정하지 않은 일까지 남은 일을 모두 준다.
-    교사가 맡은 일이나 마감을 물었을 때만 부르고, 물은 기간에 맞게 좁혀서 본다. 어느 날 하루를 물었으면 since와 until을 같은 날로 준다."""
+    교사가 맡은 일, 마감, 업무분장을 물었거나 맡은 업무를 알아야 할 때만 부르고, 물은 기간에 맞게 좁혀서 본다. 어느 날 하루를 물었으면 since와 until을 같은 날로 준다."""
     return _app({"do": "duties", "since": since, "until": until})
 
 
+office.tool(server)(office.app_read)
+office.tool(server)(office.app_change)
 office.tool(server)(office.timetable_read)
 office.tool(server)(office.school_calendar)
 

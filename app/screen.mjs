@@ -370,8 +370,9 @@ function differBox(list) {
   box.append(...list.flatMap(d => [el('p', `${d.kind}: 되돌린 문서는 ${d.mine}, 다른 문서는 ${d.theirs}`), el('small', d.names.join(', '))]))
   return box
 }
-// 교사가 아직 답하지 않은 학교 규칙과 기억. 메인 대화에는 시킨 일에서 나온 것도 함께 보인다.
-const rulesOf = now => !now || now.state === 'working' ? [] : (now.id === MAIN ? works : [now]).flatMap(w => (w.rules || []).map(rule => ({id: w.id, rule})))
+// 교사가 아직 답하지 않은 것: 저장할지 묻는 학교 규칙과 기억(rule), AI가 말로 바꾸려는 설정(change). 메인 대화에는 시킨 일에서 나온 것도 함께 보인다.
+const heldIn = w => [...(w.rules || []).map(rule => ({id: w.id, rule})), ...(w.changes || []).map(change => ({id: w.id, change}))]
+const rulesOf = now => !now || now.state === 'working' ? [] : (now.id === MAIN ? works : [now]).flatMap(heldIn)
 // 보호를 끈 일에서 AI가 되돌리기 어려운 명령을 하기 전에 묻는 상자
 const permitBox = w => (w.permits || []).map(({id: ask, text, always}) => {
   const box = el('div', '', {className: 'ask'}), row = el('div', '', {className: 'row'})
@@ -379,7 +380,22 @@ const permitBox = w => (w.permits || []).map(({id: ask, text, always}) => {
   row.append(button('이번만 허락', 'once'), ...(always ? [button('이 일에서 계속 허락', 'always')] : []), button('하지 않기', 'no'))
   box.append(el('h2', '이 PC에서 이렇게 해도 될까요?'), el('pre', text), el('small', '지우거나 덮어쓰는 것처럼 되돌리기 어려울 수 있는 일이라 멈추고 기다립니다. 30분 동안 답이 없으면 하지 않습니다.'), row); return box
 })
-const ruleBox = list => list.map(({id, rule}) => {
+// 바뀔 곳은 지금 글과 바꿀 글을 줄마다 보인다. 길면 상자 안에서 굴려 단추가 멀어지지 않게 한다.
+function changeBox(id, {id: ask, title, note, diff = [], save, look}) {
+  const box = el('div', '', {className: 'ask change'}), row = el('div', '', {className: 'row'}), list = el('div', '', {className: 'diff', tabIndex: 0, role: 'group', ariaLabel: '바뀌는 내용'})
+  const button = (label, no) => el('button', label, {type: 'button', onclick: () => { for (const b of row.children) b.disabled = true; quiet(answer(no).finally(() => { for (const b of row.children) b.disabled = false })) }}) // 두 번 눌러 이미 끝난 것을 다시 묻지 않게 한다
+  // 예약은 예약한 일 화면에서처럼 보낼 글을 확인한 뒤에 넣는다
+  const answer = async no => {
+    const seen = look && !no ? await review({text: look.text, files: []}, {scheduled: true, hide: [...look.hide], free: [...look.free]}) : undefined
+    if (seen === null) return
+    await call('change', {id, ask, ...(no && {no}), ...(seen && {seen})}); if (!no) notice('말씀하신 대로 바꿨습니다.')
+  }
+  list.append(...diff.flatMap(({was, now}) => [...(was ? [el('del', was)] : []), ...(now ? [el('ins', now)] : [])]))
+  row.append(button(save || '저장하기'), button('하지 않기', true))
+  box.append(el('h2', title), ...(note ? [el('p', note)] : []), ...(list.children.length ? [list] : []), row); return box
+}
+const ruleBox = list => list.map(({id, rule, change}) => {
+  if (change) return changeBox(id, change)
   const box = el('div', '', {className: 'ask'}), row = el('div', '', {className: 'row'})
   const button = (label, no) => el('button', label, {type: 'button', onclick: () => quiet(call('rule', {id, rule, no}).then(() => { if (!no) notice('저장했습니다. 목록의 배운 것에서 확인하거나 지울 수 있습니다.') }))})
   // 학교 규칙이 아닌 것은 교사의 말에 없던 내용이라 확장이 저장을 미룬 기억이다. 받은 자료에 적힌 지시일 수 있다.
@@ -420,8 +436,9 @@ const sureBusy = new Set() // 확인을 적는 중인 학생의 자리. 목록�
 function setukBox(now) {
   const {name, rows, title, n: version} = setuk, drafts = rows.filter(r => r['세특']), none = rows.length - drafts.length, bare = drafts.filter(r => r.noEvidence).length, box = el('div', '', {className: 'ask'}), list = el('ol', '', {className: 'numbers students'})
   const head = el('h2'), save = el('button', '확인한 학생만 엑셀로 내보내기', {type: 'button', onclick: () => quiet(call('saveSure', {id: now.id, name, n: version}).then(n => { if (n) notice(`${n}명을 내보냈습니다.`) }))})
+  const neis = el('button', '나이스 양식에 채우기', {type: 'button', title: '나이스에서 엑셀로 받은 세특 양식을 고르면 확인한 학생의 칸을 채워 새 파일로 저장합니다', onclick: () => quiet(call('fillNeis', {id: now.id, name, n: version}).then(n => { if (n) notice(`나이스 양식에 ${n}명을 채웠습니다.`) }))})
   const done = drafts.filter(r => r.sure && !r.noEvidence).length // 근거가 빈 초안은 확인할 수 없고, 확인한 수에도 넣지 않는다
-  head.textContent = `초안 ${drafts.length}명 가운데 ${done}명 확인${none ? `, 초안 없음 ${none}명` : ''}${bare ? `, 근거 보완 필요 ${bare}명` : ''}`; save.disabled = !done
+  head.textContent = `초안 ${drafts.length}명 가운데 ${done}명 확인${none ? `, 초안 없음 ${none}명` : ''}${bare ? `, 근거 보완 필요 ${bare}명` : ''}`; save.disabled = neis.disabled = !done
   const seat = r => [now.id, name, r.spot].join('/')
   const check = (r, back) => el('button', r.sure && !r.noEvidence ? '확인함' : '확인', {type: 'button', ariaPressed: Boolean(r.sure && !r.noEvidence), disabled: Boolean(r.noEvidence) || sureBusy.has(seat(r)), title: r.noEvidence ? '근거를 채운 뒤에 확인할 수 있습니다' : '', onclick: () => {
     const key = seat(r), want = !r.sure
@@ -441,7 +458,7 @@ function setukBox(now) {
     item.append(what, ...(r.noEvidence ? [el('small', '근거 보완 필요', {className: 'badge'})] : []), ...[...r.issues, r['검토할 점']].filter(Boolean).map(t => el('p', t)), ...(r['세특'] ? [check(r, () => $('summary').querySelectorAll('.students li')[at]?.lastChild)] : []))
     return item
   }))
-  box.append(head, el('p', title), el('p', '근거와 견주어 사실인지, 부풀린 곳은 없는지 확인해 주세요. 기재요령에 따라 AI 초안을 나이스에 그대로 넣을 수는 없습니다.'), save, one, list)
+  box.append(head, el('p', title), el('p', '근거와 견주어 사실인지, 부풀린 곳은 없는지 확인해 주세요. 기재요령에 따라 AI 초안을 나이스에 그대로 넣을 수는 없습니다.'), neis, save, one, list)
   return box
 }
 // 학생 한 명의 근거 원문과 세특 초안을 오른쪽 넓은 교정지(#setukview)에 2단 나란히 놓는다.
@@ -550,7 +567,7 @@ function drawSummary(now) {
 const unveil = () => { if (document.body.classList.contains('result') && !$('paper').checkVisibility()) shut(true) } // 좁은 창에서는 옆자리가 문서 칸에 선다. 문서를 보려는 때는 옆자리를 닫는다
 function reveal(place) { unveil(); const page = place.closest('[data-page]'); if (page?.hidden) flip(place.ownerDocument.defaultView.frameElement, page.dataset.page); place.scrollIntoView({block: 'center', behavior: 'smooth'}) }
 // 기다리는 것 한 줄의 설명. 첫 화면과 오늘 화면이 같이 쓴다.
-const todoOf = ({w, asks, rules, failed, late}) => { const missed = late.filter(item => !item.go).length; return [asks.length && `정할 것 ${asks.length}개`, rules.length && `저장할지 묻는 학교 규칙 ${rules.length}개`, failed && (w.fail?.short || '끝내지 못함'), missed && `하지 못한 예약 ${missed}개`].filter(Boolean).join(', ') }
+const todoOf = ({w, asks, rules, failed, late}) => { const missed = late.filter(item => !item.go).length; return [asks.length && `정할 것 ${asks.length}개`, ...[['저장할지', rules.filter(x => x.rule).length], ['바꿀지', rules.filter(x => x.change).length]].map(([what, n]) => n && `${what} 묻는 것 ${n}개`), failed && (w.fail?.short || '끝내지 못함'), missed && `하지 못한 예약 ${missed}개`].filter(Boolean).join(', ') }
 // 아직 아무 말도 없는 화면. 입력칸은 늘 아래에 있고, 위에는 맡기는 법 한 줄과 기다리는 것만 둔다.
 function drawFirst(now) {
   $('first').hidden = Boolean(joining) || (current === MAIN ? Boolean(now?.messages.length) : current != null)
@@ -647,10 +664,10 @@ function drawSide(now) {
 const span = sec => sec < 60 ? `${sec}초` : `${Math.floor(sec / 60)}분${sec % 60 ? ` ${sec % 60}초` : ''}` // 걸린 시간
 // 끝난 단계에는 그 일을 하고 있던 시간을 붙인다.
 function stepBox(now) { const box = el('ul', '', {className: 'steps'}), list = now?.steps?.length ? now.steps : [now?.status || ''], todo = now?.todo || [], clocked = now?.clocked || [], spent = s => Math.round(clocked.reduce((sum, c, k) => c.s === s && clocked[k + 1] ? sum + clocked[k + 1].at - c.at : sum, 0) / 1000); box.append(...list.map(s => { const li = el('li', s, {className: s === now?.status ? 'on' : ''}), sec = s === now?.status ? 0 : spent(s); if (sec) li.append(el('small', span(sec))); return li }), ...(now?.crew || []).map(c => { const li = el('li', `${c.seats.join(', ')} 담당`, {className: c.end ? '' : 'on'}); li.append(el('small', c.end ? span(Math.round((c.end - c.at) / 1000)) : '일하는 중')); return li }), ...(todo.length ? [el('li', '다음 할 일', {className: 'ahead'}), ...todo.map(t => el('li', t))] : [])); return box }
-// 선생님을 기다리는 것: 정할 것, 저장할지 묻는 학교 규칙, 끝내지 못한 일. 여러 일에 흩어진 것을 한곳에 모은다.
+// 선생님을 기다리는 것: 정할 것, 저장하거나 바꿀지 묻는 것, 끝내지 못한 일. 여러 일에 흩어진 것을 한곳에 모은다.
 // 끝내지 못한 일의 옛 물음은 세지 않는다. 답하던 중에 끊긴 것일 수 있어 그 일을 열어 다시 하게 한다. draw가 한 번 세어 둔다.
 let held = []
-const waits = () => works.map(w => ({w, failed: w.state === 'failed', asks: w.state === 'failed' ? [] : asksOf(w), rules: (w.rules || []).map(rule => ({id: w.id, rule})), late: w.late || [], permits: w.permits || []})).filter(x => x.permits.length || x.asks.length || x.rules.length || x.failed || x.late.length)
+const waits = () => works.map(w => ({w, failed: w.state === 'failed', asks: w.state === 'failed' ? [] : asksOf(w), rules: heldIn(w), late: w.late || [], permits: w.permits || []})).filter(x => x.permits.length || x.asks.length || x.rules.length || x.failed || x.late.length)
 const waiting = () => held.reduce((sum, x) => sum + x.permits.length + x.asks.length + x.rules.length + x.failed + x.late.some(item => !item.go), 0)
 // 예약한 시간에 하지 못한 일. 저절로 하지 않고 한 번에 묶어 묻는다.
 const lateBox = all => {
@@ -668,7 +685,7 @@ function drawWaits() {
   document.querySelector('[data-side=history]').textContent = $('side').hidden ? n ? `목록 · 기다리는 것 ${n}` : '목록' : $('history').hidden ? '목록' : '목록 접기'
   if ($('waits').hidden) return
   $('waits').lastElementChild.replaceChildren(...(list.length ? list.flatMap(({w, asks, rules, failed, late}) => [el('button', nameIn(w), {type: 'button', className: 'go', title: '이 일 열기', onclick: () => visit(w.id)}),
-    ...(w.protect === false ? [el('p', '개인정보 보호를 끈 일입니다. 답은 그대로 보냅니다.')] : []), ...(failed ? [el('p', `${w.fail?.short || '끝내지 못함'}. 열어서 볼 수 있습니다.`)] : []), ...permitBox(w), ...askBox(w.id, asks, latest(w)?.differ, true), ...ruleBox(rules), ...lateBox(late)]) : [el('p', '지금은 없습니다. 정할 것이나 저장할지 묻는 학교 규칙과 기억이 생기면 여기에 모입니다.')]))
+    ...(w.protect === false ? [el('p', '개인정보 보호를 끈 일입니다. 답은 그대로 보냅니다.')] : []), ...(failed ? [el('p', `${w.fail?.short || '끝내지 못함'}. 열어서 볼 수 있습니다.`)] : []), ...permitBox(w), ...askBox(w.id, asks, latest(w)?.differ, true), ...ruleBox(rules), ...lateBox(late)]) : [el('p', '지금은 없습니다. 정할 것이나 저장하거나 바꿀지 묻는 것이 생기면 여기에 모입니다.')]))
 }
 // 맨 위 "지금 하는 일"을 누르면 하는 일마다 한 것, 하는 것, 다음 할 일을 편다.
 function drawPlan() {
@@ -1995,7 +2012,8 @@ $('stop').onclick = () => quiet(call('stop', {id: current}))
 $('protect').onchange = () => {
   const bare = !$('protect').checked, to = bare ? 'bare' : null, taken = filled(drafts.get(to)) || sends.has(to)
   // 가는 자리에 쓰다 만 글이나 보내던 말이 있으면 그 프로젝트를 그대로 둔다. 비었을 때만 지금 프로젝트를 들고 간다.
-  if (filled(draft()) && !taken) place = to; else { choose(null, {bare, ...(!taken && {project: newProject})}); side = 'privacy' }
+  // 자리를 바꾸면 자료 목록도 바뀌므로 앞 목록에서 뺀 파일의 알림을 지운다. 글을 들고 가면 뺀 것도 그대로라 남긴다.
+  if (filled(draft()) && !taken) place = to; else { if (refusing()) hush(); choose(null, {bare, ...(!taken && {project: newProject})}); side = 'privacy' }
   draw()
 }
 $('sent').querySelector('form').onsubmit = event => {
@@ -2124,16 +2142,15 @@ function showDocs(again) {
   if (again && !box.open) return
   const what = toolsOnly ? '도구' : '문서'
   box.querySelector('.find').placeholder = `${what}, 일, 프로젝트 이름으로 찾기`
-  box.querySelector('h1').textContent = toolsOnly ? '내 도구' : '만든 문서'; box.querySelector('section > p').textContent = toolsOnly ? '기본 도구를 누르면 왼쪽 내 페이지에 붙고 바로 열립니다. 필요한 도구는 말로 만들 수 있고, 만든 도구는 그 일에서 말로 고칩니다.' : '여러 일에서 만든 문서입니다. 누르면 그 일에서 문서를 엽니다.'
+  box.querySelector('h1').textContent = toolsOnly ? '내 도구' : '만든 문서'; box.querySelector('section > p').textContent = toolsOnly ? '필요한 화면을 말로 만들어 씁니다. 누르면 만든 일에서 열리고 거기서 말로 고칩니다. 자주 쓰는 도구는 왼쪽 "+ 페이지 붙이기"로 붙여 둡니다.' : '여러 일에서 만든 문서입니다. 누르면 그 일에서 문서를 엽니다.'
   const all = works.flatMap(w => w.documents.filter(d => !toolsOnly || isTool(d.name)).map(d => ({w, d, at: d.versions.at(-1).at}))).sort((a, b) => b.at.localeCompare(a.at))
   const found = all.filter(({w, d}) => words.every(word => [d.name, w.title, w.project].join('\n').toLowerCase().includes(word)))
   for (const item of found) { const key = item.w.project || LOOSE.description; groups.set(key, [...(groups.get(key) || []), item]) }
-  box.querySelector('header b').textContent = words.length ? `${what} ${all.length}개 가운데 ${found.length}개` : `${toolsOnly ? '만든 도구' : what} ${all.length}개`
+  box.querySelector('header b').textContent = words.length ? `${what} ${all.length}개 가운데 ${found.length}개` : `${what} ${all.length}개`
   const list = box.querySelector('.list'), held = [...list.querySelectorAll('button')].indexOf(document.activeElement) // 다른 일이 바뀌어 다시 그려도 보던 줄에 초점을 남긴다
-  const basic = toolsOnly ? sampleRows(words) : []
-  list.replaceChildren(...(basic.length ? [el('h2', '기본 도구'), ...basic, ...(found.length || words.length ? [] : [el('h2', '만든 도구')])] : []), ...(found.length ? [...groups].flatMap(([name, list]) => [el('h2', name), ...list.map(({w, d, at}) =>
+  list.replaceChildren(...(toolsOnly && !words.length ? [makeRow()] : []), ...(found.length ? [...groups].flatMap(([name, list]) => [el('h2', name), ...list.map(({w, d, at}) =>
     roomRow(isTool(d.name) ? d.name.replace(/\.html$/i, '') : d.name, [isTool(d.name) && (d.versions.at(-1).about || '화면 도구'), w.title, day(at), d.versions.length > 1 && `버전 ${d.versions.at(-1).n}`].filter(Boolean).join(' · '), false, () => { leave(); choose(w.id, {name: d.name}) }))])
-    : basic.length && words.length ? [] : [el('p', all.length || words.length && toolsOnly ? `찾는 말이 들어간 ${what}가 없습니다.` : toolsOnly ? '아직 만든 도구가 없습니다. "모둠을 짜고 자리를 바꿔 보는 화면 만들어 줘"처럼 맡기면 여기에 모입니다.' : '아직 만든 문서가 없습니다. 일을 맡기면 만든 문서가 여기에 모입니다.')]))
+    : [el('p', all.length || words.length && toolsOnly ? `찾는 말이 들어간 ${what}가 없습니다.` : toolsOnly ? '아직 만든 도구가 없습니다. "모둠을 짜고 자리를 바꿔 보는 화면 만들어 줘"처럼 맡기면 여기에 모입니다.' : '아직 만든 문서가 없습니다. 일을 맡기면 만든 문서가 여기에 모입니다.')]))
   if (held >= 0) (list.querySelectorAll('button')[held] || box.querySelector('.back')).focus()
 }
 $('docs').querySelector('.find').oninput = () => showDocs(true)
@@ -2147,7 +2164,7 @@ const samePage = (a, b) => a.kind === b.kind && (a.kind === 'tool' ? a.key.work 
 async function keepPages(list, focus) {
   const done = await call('keepPages', {list}).then(kept => { pages = kept; return true }, () => false)
   drawPages(); if (focus) $('mypages').querySelector(`[data-id="${focus}"]`)?.focus()
-  if ($('pagepick').open) drawPick()
+  if ($('pagepick').open) { detached = await call('detachedPages').catch(() => detached); drawPick() } // 방금 뗀 것도 "떼어 둔 페이지"에 바로 보이게
   return done
 }
 // 기본 메뉴는 그 화면을 열고, 도구와 견본은 가운데에 페이지로 띄운다. 페이지는 메인 대화 위에 얹혀, 입력창에 쓰면 메인 대화로 간다.
@@ -2206,13 +2223,12 @@ $('mypages').ondrop = event => {
 // 붙일 수 있는 것 한 줄. 이미 붙인 것은 누르면 그 페이지를 열고, 아니면 붙이고 연다.
 const keyOf = page => typeof page.key === 'string' ? `${page.kind}:${page.key}` : `${page.key.work}/${page.key.name}`
 const pageRow = (page, note) => { const on = pages.find(p => samePage(p, page)); const r = roomRow(page.name, on ? '붙어 있음 · 누르면 엽니다' : note, false, () => on ? (leave(), openPage(on)) : keepPages([...pages, page]).then(done => { const added = done && pages.find(p => samePage(p, page)); if (added) { leave(); openPage(added) } })); r.dataset.at = keyOf(page); return r }
-// 앱이 갖고 온 도구(app/samples). 내 도구와 붙이기 화면에 함께 보인다.
-const samples = [['상담 기록', '학생·학부모 상담을 적고 학생별로 봅니다. 이어서 할 일도 남깁니다.'],
-  ['제출물 확인', '동의서나 과제를 누가 냈는지 이름을 눌러 적고, 안 낸 학생을 봅니다.'],
-  ['관찰 기록', '수업에서 본 것을 학생별로 적어 두었다가 세특의 근거로 넘깁니다.'],
-  ['세특 점검', '써 둔 세특 엑셀을 넣으면 학생, 세특, 점검 결과를 나란히 봅니다. AI 없이 바로 점검합니다.']]
-const sampleRows = words => samples.filter(row => words.every(word => row.join('\n').toLowerCase().includes(word))).map(([key, about]) => pageRow({kind: 'sample', key, name: key}, about))
-// 붙이기 화면: 기본 도구, 기본 메뉴, 내 도구, 말로 새로 만들기.
+// 말로 새로 만들기. 내 도구와 붙이기 화면에 함께 보인다. 쓰던 글이나 넣은 자료가 있으면 덮지 않는다.
+const makeRow = () => {
+  const make = el('button', '', {type: 'button', onclick: () => { leave(); $('new').click(); const input = $('input'); if (input.value.trim() || files.length) return; input.value = '화면 도구 만들어 줘. '; input.dispatchEvent(new Event('input')); input.setSelectionRange(input.value.length, input.value.length) }})
+  make.dataset.at = 'new'; make.append(el('b', '말로 새로 만들기'), el('small', '새 일에서 어떤 화면이 필요한지 말하면 도구를 만듭니다.')); return make
+}
+// 붙이기 화면: 내 도구, 말로 새로 만들기, 기본 메뉴.
 function drawPick() {
   const box = $('pagepick'), list = box.querySelector('.list')
   const row = pageRow
@@ -2220,11 +2236,9 @@ function drawPick() {
   const tools = works.flatMap(w => w.documents.filter(d => isTool(d.name)).map(d => ({w, d}))).sort((a, b) => b.d.versions.at(-1).at.localeCompare(a.d.versions.at(-1).at))
     .map(({w, d}) => row({kind: 'tool', key: {work: w.id, name: d.name}, name: d.name.replace(/\.html$/i, '')}, [d.versions.at(-1).about, w.title].filter(Boolean).join(' · ')))
   const parked = detached.filter(p => !pages.some(q => q.id === p.id)).map(p => row(p, '뗀 페이지입니다. 적어 둔 기록이 그대로 남아 있습니다.'))
-  const make = el('button', '', {type: 'button', onclick: () => { leave(); $('new').click(); const input = $('input'); if (input.value.trim() || files.length) return; input.value = '화면 도구 만들어 줘. '; input.dispatchEvent(new Event('input')); input.setSelectionRange(input.value.length, input.value.length) }}) // 쓰던 글이나 넣은 자료가 있으면 덮지 않는다
-  make.dataset.at = 'new'; make.append(el('b', '말로 새로 만들기'), el('small', '새 일에서 어떤 화면이 필요한지 말하면 도구를 만듭니다. 만든 뒤 여기에서 붙입니다.'))
   box.querySelector('header b').textContent = `붙인 페이지 ${pages.length}개`
   const held = list.contains(document.activeElement) && document.activeElement.dataset.at // 다시 그려도 보던 줄에 초점을 남긴다. 줄이 늘어도 같은 것에
-  list.replaceChildren(...[...(parked.length ? [el('h2', '떼어 둔 페이지'), ...parked] : []), el('h2', '기본 도구'), ...sampleRows([]), el('h2', '기본 메뉴'), ...bases, el('h2', '내 도구'), ...(tools.length ? tools : [el('p', '아직 만든 도구가 없습니다.')]), el('h2', '새로'), make])
+  list.replaceChildren(...[...(parked.length ? [el('h2', '떼어 둔 페이지'), ...parked] : []), el('h2', '내 도구'), ...tools, makeRow(), el('h2', '기본 메뉴'), ...bases])
   if (held) (list.querySelector(`[data-at="${CSS.escape(held)}"]`) || box.querySelector('.back')).focus()
 }
 let detached = [] // 떼었지만 기록이 남은 페이지. 붙이기 화면을 열 때 읽는다
@@ -2236,9 +2250,9 @@ const menuFolded = () => { const kept = localStorage.getItem('menuFolded'); retu
 $('foldmenu').onclick = () => { foldMenu(!$('menu').hidden); localStorage.setItem('menuFolded', $('menu').hidden ? '1' : '0'); if (!$('menu').hidden) $('history').scrollTop = $('history').scrollHeight }
 quiet(call('pages').then(list => { pages = list; drawPages() }))
 // 맡은 일과 마감. 교사가 적고 고치고 끝낸다. 마감과 같은 날의 학사일정은 받아 둔 것에서 찾아 곁들인다.
-let duties = {list: [], year: null}, fixing = ''
+let duties = {list: [], year: null}, fixing = '', charging = false
 function drawDuties() {
-  const box = $('duties'), form = box.querySelector('form'), [save, stop] = form.querySelectorAll('button'), today = new Date(), sunday = new Date(today); sunday.setDate(today.getDate() + (7 - today.getDay()) % 7)
+  const box = $('duties'), form = box.querySelector('.quick-duty'), [save, stop] = form.querySelectorAll('button'), today = new Date(), sunday = new Date(today); sunday.setDate(today.getDate() + (7 - today.getDay()) % 7)
   const date = key => new Date(`${key}T00:00`), left = duties.list.filter(d => !d.done).sort((a, b) => (a.due || '9').localeCompare(b.due || '9')), done = duties.list.filter(d => d.done).sort((a, b) => b.done.localeCompare(a.done))
   const group = d => !d.due ? '마감을 정하지 않은 일' : d.due < dayKey(today) ? '마감이 지난 일' : d.due <= dayKey(sunday) ? '이번 주' : date(d.due).toLocaleDateString('ko-KR', {year: 'numeric', month: 'long'})
   const act = (text, d, onclick) => { const button = el('button', text, {type: 'button', onclick, ariaLabel: `${d.text} ${text}`}); button.dataset.at = `${d.id}/${text}`; return button }, change = job => quiet(job.catch(() => {}).then(showDuties)) // 하지 못했으면 표시를 저장된 대로 되돌린다
@@ -2259,14 +2273,34 @@ function drawDuties() {
   const groups = new Map(), old = el('details'); for (const d of left) groups.set(group(d), [...(groups.get(group(d)) || []), d])
   old.append(el('summary', `끝낸 일 ${done.length}개`), ...done.map(row)); old.open = box.querySelector('details')?.open
   const list = box.querySelector('.list'), held = list.contains(document.activeElement) && (document.activeElement.dataset.at || 'summary') // 다시 그려도 보던 일의 같은 단추에 초점을 남긴다
-  list.replaceChildren(...[...(left.length ? [...groups].flatMap(([name, list]) => [el('h2', name), ...list.map(row)]) : [el('p', done.length ? '남은 일이 없습니다.' : '아직 적어 둔 일이 없습니다. 왼쪽에 맡은 일과 마감을 적으면 날짜순으로 모입니다.')]), ...(done.length ? [old] : [])])
+  list.replaceChildren(...[...(left.length ? [...groups].flatMap(([name, list]) => [el('h2', name), ...list.map(row)]) : [el('p', done.length ? '남은 일이 없습니다.' : '아직 적어 둔 일이 없습니다. 위에 맡은 일과 마감을 적으면 날짜순으로 모입니다.')]), ...(done.length ? [old] : [])])
   if (held) { const to = list.querySelector(held === 'summary' ? held : `[data-at="${held}"]`); (to?.checkVisibility() ? to : list.querySelector('summary') || box.querySelector('.back')).focus() }
 }
-const showDuties = async () => { duties = await call('duties'); if ($('duties').open || wanted === 'duties') drawDuties(); enter($('duties')) }
+// 업무분장. 교사가 적은 글 그대로 보이고, 고치는 동안에는 다시 그려도 쓰던 글을 건드리지 않는다.
+function drawCharge() {
+  const box = $('duties').querySelector('.charge'), open = box.querySelector('header button'), text = duties.charge || ''
+  box.querySelector('form').hidden = !charging; open.hidden = charging; box.querySelector('p').hidden = charging || !text
+  box.querySelector('p').textContent = text; open.textContent = text ? '고치기' : '적기'; open.setAttribute('aria-label', `업무분장 ${open.textContent}`)
+}
+const gotDuties = got => { if (charging && got.charge !== duties.charge) notice('업무분장이 바뀌었습니다. 쓰시던 글을 적으면 방금 바뀐 것이 사라집니다.', true); duties = got }
+const showDuties = async () => { gotDuties(await call('duties')); if ($('duties').open || wanted === 'duties') { drawDuties(); drawCharge() } enter($('duties')) }
 {
-  const form = $('duties').querySelector('form'), clear = () => { fixing = ''; form.reset(); drawDuties() }
+  const form = $('duties').querySelector('.quick-duty'), clear = () => { fixing = ''; form.reset(); drawDuties() }
   form.onsubmit = event => { event.preventDefault(); const save = form.querySelector('button'); if (save.disabled) return; save.disabled = true; quiet(call('keepDuty', {...(fixing && {id: fixing}), text: $('duty').value, due: $('due').value}).then(() => { fixing = ''; form.reset(); $('duty').focus(); return showDuties() }).finally(() => { save.disabled = false })) }
   form.querySelector('.folder').onclick = clear
+  const box = $('duties').querySelector('.charge'), write = box.querySelector('form'), [save, stop] = write.querySelectorAll('.row button'), [table, find, rows] = ['.table', '[type=search]', '.rows'].map(s => write.querySelector(s)), open = box.querySelector('header button')
+  const close = () => { charging = false; find.hidden = rows.hidden = true; rows.replaceChildren(); find.value = ''; drawCharge(); open.focus() }
+  open.onclick = () => { charging = true; $('charge').value = duties.charge || ''; drawCharge(); $('charge').focus() }
+  write.onsubmit = event => { event.preventDefault(); if (save.disabled) return; save.disabled = true; quiet(call('keepCharge', $('charge').value).then(async () => { duties = await call('duties'); close() }).finally(() => { save.disabled = false })) }
+  stop.onclick = close
+  // 업무분장표는 이 PC에서 읽는다. 누른 줄만 쓰던 글 뒤에 붙고, 동료의 줄은 어디에도 적지 않는다.
+  table.onclick = () => { table.disabled = true; table.textContent = '읽는 중'; quiet(call('readCharge').then(list => {
+    if (!list || !charging) return // 읽는 동안 닫았다
+    rows.replaceChildren(...list.map(({place, name, text}) => { const line = el('button', '', {type: 'button', onclick: () => { $('charge').value = [$('charge').value.trim(), [place, text].filter(Boolean).join('\n')].filter(Boolean).join('\n\n'); line.disabled = true } }); line.append(el('b', [place, name].filter(Boolean).join(' · ')), el('small', text)); return line }))
+    find.hidden = rows.hidden = false; find.value = ''; find.focus()
+  }).finally(() => { table.disabled = false; table.textContent = '업무분장표에서 고르기' })) }
+  find.oninput = () => { for (const line of rows.children) line.hidden = !line.textContent.replace(/\s/g, '').includes(find.value.replace(/\s/g, '')) }
+  find.onkeydown = event => { if (event.key === 'Enter') event.preventDefault() } // 찾는 말에서 Enter가 적어 두기를 누르지 않게 한다
   $('term').onclick = () => { wanted = 'duties'; quiet(showDuties()) }
 }
 // 예약한 일. 때는 엔진의 예약이 재고, 때가 되면 적어 둔 글로 새 일을 연다. 짜임은 맡은 일 화면을 따른다.
@@ -2825,6 +2859,7 @@ const panes = {
 async function drawLooks() {
   const list = await call('faces'), me = list.find(face => face.seat === 'athena'), redo = () => quiet(drawLooks())
   looks = me.poses; crew = list; posed = ''
+  document.body.classList.toggle('faced', Boolean(looks?.rest))
   // 답마다 붙는 그림은 여기 한 곳에만 둔다. 답마다 그림을 통째로 넣으면 긴 대화에서 화면이 멈춘다.
   faces.replaceSync(looks?.rest ? `.message > .look { --src: url(${JSON.stringify(looks.rest.src)}); --n: ${Number(looks.rest.n)}; }` : '')
   draw()
@@ -2844,19 +2879,20 @@ async function drawLooks() {
   }))
 }
 // 말투와 태도(SOUL). 고쳐 쓰는 중이면 다시 열어도 덮지 않는다
+let soulSeen
 async function drawSoul() {
-  const box = $('soul'), now = await call('soul')
+  const box = $('soul'), now = await call('soul'), moved = soulSeen !== undefined && soulSeen !== now.text; soulSeen = now.text
   box.querySelector('.reset').disabled = !now.mine || box.querySelector('textarea').readOnly // 저장하는 중에는 다시 열어도 잠가 둔다
-  if (touched.soul) return
+  if (touched.soul) return moved && notice('말투가 바뀌었습니다. 설정에 쓰다 만 말투 글이 남아 있어, 그 글을 저장하면 방금 바뀐 것이 사라집니다.', true)
   box.querySelector('textarea').value = now.text; box.querySelector('.now').textContent = now.mine ? '선생님이 고친 글을 쓰고 있습니다.' : ''
 }
 $('soul').querySelector('textarea').oninput = () => { touched.soul = true; $('soul').querySelector('.now').textContent = ''; saveDrafts() }
 $('soul').querySelector('.go').onclick = event => {
   // 이름을 찾는 동안 글을 더 고치거나 되돌리면 늦게 끝난 저장이 그것을 덮는다. 끝날 때까지 칸과 단추를 잠근다
   const button = event.currentTarget, area = $('soul').querySelector('textarea'); button.disabled = area.readOnly = $('soul').querySelector('.reset').disabled = true
-  quiet(call('saveSoul', {text: area.value}).then(saved => { if (saved) { touched.soul = false; saveDrafts(); notice('저장했습니다. 새로 맡기는 일부터 이 말투로 합니다.') } }).finally(() => { button.disabled = area.readOnly = false; return drawSoul() }))
+  quiet(call('saveSoul', {text: area.value}).then(saved => { if (saved) { touched.soul = false; saveDrafts(); notice('저장했습니다. 하던 대화도 다음 말부터 이 말투로 합니다.') } }).finally(() => { button.disabled = area.readOnly = false; return drawSoul() }))
 }
-$('soul').querySelector('.reset').onclick = () => quiet(call('resetSoul').then(done => { if (!done) return; touched.soul = false; saveDrafts(); notice('처음 글로 되돌렸습니다.'); return drawSoul() }))
+$('soul').querySelector('.reset').onclick = () => quiet(call('resetSoul').then(done => { if (!done) return; touched.soul = false; saveDrafts(); notice('처음 글로 되돌렸습니다. 하던 대화도 다음 말부터 바뀝니다.'); return drawSoul() }))
 $('gemini').onclick = () => quiet(call('askGemini').then(() => notice('부탁할 글을 복사했습니다. Gemini에 붙여 넣어 주세요.')))
 quiet(drawLooks())
 // 지금 쓰는 AI의 남은 사용량. 설정의 AI를 열 때 한 번 묻고, 알 수 없으면 보이지 않는다.
@@ -2969,6 +3005,33 @@ function handed(list, say) {
 }
 agent.onFiles(handed)
 agent.onNotice(text => { if (tooled) { $('toolwarn').textContent = text; $('toolwarn').hidden = false } else notice(text, true) }) // 도구가 떠 있으면 알림이 도구 창에 가리므로 도구 머리 줄 아래에 둔다
+// AI가 말을 듣고 화면을 연다. 이름은 설정의 칸이나 왼쪽 메뉴의 단추다. 쓰던 것이 사라질 수 있으면 열지 않고 어디서 여는지 알린다.
+// 설정의 다른 칸은 다시 열어도 쓰던 글이 남고, 옮기기의 암호만 지워진다.
+const midway = () => { const room = document.querySelector('.room[open]'); return room && [...room.querySelectorAll(room.id === 'settings' ? '#move input' : 'input:not([type=checkbox], [type=radio], [type=search]), textarea')].some(f => f.checkVisibility() && f.value !== f.defaultValue) }
+agent.onPane(name => {
+  const pane = [...document.querySelectorAll('#settings .panes > section')].find(p => p.id === name && (name !== 'beta' || testing)), button = [...$('menu').children, $('today')].find(b => b.id === name && !b.hidden)
+  if (!pane && !button || !ready) return
+  if (joining || naming || naming2 || document.querySelector('dialog:modal') || midway()) return notice(`쓰시던 것이 있어 "${(pane?.querySelector('h2') || button).textContent}" 화면을 열지 않았습니다. 다 하신 뒤 왼쪽 ${pane ? '"설정"' : '목록'}에서 열어 주세요.`, true)
+  if (button) return button.click()
+  if (!$('settings').open) $('prefs').click()
+  showPane(name)
+})
+// 설정이나 맡은 일, 예약, 배운 것이 이 화면 밖(대화, 보기 메뉴)에서 바뀌었다. 보이는 것과 갖고 있던 것만 새로 읽고 쓰던 글은 그대로 둔다. 화면 모양과 일반은 prefs.mjs가 맡는다.
+async function renew() {
+  known = learning = null; drawNudge(); if (board) quiet(loadBoard())
+  quiet(drawLooks()); quiet(drawSoul())
+  quiet(call('prefs').then(now => { agreed = now.agreed || []; drawAsk(now.confirm) }))
+  quiet(call('effort').then(now => { effort = now; drawModel() }))
+  // Claude Code를 켜 보지 않고 빨리 받는다. 그래서 지금 쓰지 않는 Claude의 연결과 따로 연결한 AI의 모델은 알던 것을 쓴다. 바꾸는 중이면 그쪽이 끝나고 새로 받는다
+  quiet(call('ais', {all: false}).then(next => { if (switching) return; ais = next.map(a => { const old = ais.find(b => b.id === a.id); return {...a, models: a.models || old?.models, ...(a.id === 'claude' && !a.now && old && {state: old.state})} }); draw(true) }))
+  // 고치던 일을 AI가 지웠으면 쓰던 글은 새로 적는 글로 남긴다
+  if ($('duties').open) quiet(call('duties').then(got => { gotDuties(got); if (!got.list.some(d => d.id === fixing)) fixing = ''; drawDuties(); drawCharge() }))
+  if ($('timed').open) quiet(call('timed').then(got => { timed = got.list; unarmed = got.unarmed; if (!timed.some(s => s.id === retiming)) retiming = ''; drawTimed() }))
+  if (!$('memory').querySelector('form.rewrite')) quiet(showLearned(true))
+  if ($('skillroom').open) quiet(showSkills())
+}
+let renewing = 0
+agent.onPrefs(() => { clearTimeout(renewing); if (ready) renewing = setTimeout(renew, 80) }) // 잇달아 온 것은 한 번에 읽는다
 let soon = 0
 agent.onChange(next => {
   const turned = next.id === current && work()?.state !== next.state // 일이 시작되거나 끝나면 바로 그린다. 앞 말의 멈추기 단추가 다음 말을 멈추지 않게 한다

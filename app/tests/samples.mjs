@@ -1,4 +1,4 @@
-// 기본 도구 넷을 앱에서 켜서 쓴다: node app/tests/samples.mjs [그림을 둘 폴더]. 사람은 모두 지어냈고 AI는 가짜다.
+// 0.2.0까지의 기본 도구 넷은 적어 둔 기록이 있는 교사에게만 남는다. 그 넷을 앱에서 켜서 쓴다: node app/tests/samples.mjs [그림을 둘 폴더]. 사람은 모두 지어냈고 AI는 가짜다.
 import {createRequire} from 'node:module'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -13,6 +13,9 @@ const put = (name, value) => { const file = path.join(home, name); fs.mkdirSync(
 put('engine/config.yaml', 'plugins:\n  enabled: [school-guard]\nmodel: {}\n'); put('engine/auth.json', {credential_pool: {'openai-codex': [{id: 'fake'}]}}); put('home/설정.json', {share: false, told: true})
 const names = ['강하늘', '김민준', '김민준', '박서연', '이도윤', '최지우'], people = group => names.map((name, k) => ({name, no: k + 1, number: `1${group}0${k + 1}`}))
 put('home/학생 명단.json', {lists: [{id: 'a', name: '1반.xlsx', group: '1학년 1반', at: '', year: 2026, people: people(1)}, {id: 'b', name: '2반.xlsx', group: '1학년 2반', at: '', year: 2026, people: people(2).slice(3)}], words: []})
+// 새로 붙이지는 못하므로, 앞 판에서 붙여 적어 둔 것처럼 놓는다
+const samples = ['상담 기록', '제출물 확인', '관찰 기록', '세특 점검'], idOf = key => 's' + createHash('sha256').update(key).digest('hex').slice(0, 16)
+put('home/페이지.json', samples.map(key => ({id: idOf(key), kind: 'sample', key, name: key}))); for (const key of samples) put(`home/페이지/${idOf(key)}/저장소.json`, {})
 // 써 둔 세특과, 아테나가 만든 것처럼 놓아 둔 점검 결과
 const mine = path.join(home, '정보 세특.xlsx'), made = path.join(home, 'home/works/00000031/판/세특 점검 결과.xlsx/1.xlsx'); fs.mkdirSync(path.dirname(made), {recursive: true})
 execFileSync('uv', ['run', '--directory', path.join(root, 'app/engine'), 'python', '-c', `
@@ -38,7 +41,7 @@ try {
   // 견본은 따로 된 창 안의 틀에서 돈다
   const run = code => app.evaluate(({BrowserWindow}, code) => BrowserWindow.getAllWindows()[0].contentView.children.at(-1).webContents.mainFrame.frames[0].executeJavaScript(code, true), `(async () => { const q = s => document.querySelector(s), press = text => { const b = [...document.querySelectorAll('button')].find(b => b.textContent === text || b.textContent.startsWith(text + ' (')); if (!b) throw new Error('단추 없음: ' + text); b.click() }, pause = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let k = 0; k < 50; k++) { if (f()) return; await pause(100) } throw new Error('기다려도 안 됨: ' + f) }; ${code} })()`)
   const shot = async name => { if (!shots) return; const data = await app.evaluate(async ({BrowserWindow}) => (await BrowserWindow.getAllWindows()[0].contentView.children.at(-1).webContents.capturePage()).toPNG().toString('base64')); fs.writeFileSync(path.join(shots, name + '.png'), Buffer.from(data, 'base64')) }
-  const open = async key => { if (!await page.isVisible('#addpage')) await page.click('#top [data-side=history]').catch(() => {}); await page.click('#addpage'); if (shots) await page.screenshot({path: path.join(shots, '붙이기.png')}); await page.click(`#pagepick [data-at="sample:${key}"]`); await page.waitForSelector('#pageview:not([hidden]) #toolbox:not([hidden])'); await page.waitForTimeout(1500) }
+  const open = async key => { if (!await page.isVisible('#addpage')) await page.click('#top [data-side=history]').catch(() => {}); await page.locator('#mypages button[data-id]', {hasText: key}).first().click(); await page.waitForSelector('#pageview:not([hidden]) #toolbox:not([hidden])'); await page.waitForTimeout(1500) }
   // 켜지는 동안 새 일을 누르면, 다 켜진 뒤에도 그 자리에 남는다(보낸 말이 메인 대화로 가지 않게)
   await page.evaluate(() => new Promise(done => { const wait = setInterval(() => { const button = document.querySelector('#new'); if (button?.onclick) { clearInterval(wait); button.click(); done() } }, 1) }))
   await page.waitForTimeout(2500)
@@ -47,10 +50,13 @@ try {
   await open('상담 기록')
   await check('상담 기록: 명단이 여럿이면 고르게 하고, 같은 이름은 번호를 붙여 가른다', async () => assert.deepEqual(await run(`press('학생 명단에서 가져오기'); await until(() => q('#told button')); press('1학년 1반'); return JSON.parse(localStorage.getItem('counsel')).students`), ['강하늘', '김민준 1102', '김민준 1103', '박서연', '이도윤', '최지우'])); await shot('상담')
 
-  await check('내 도구 화면에 기본 도구 넷이 보인다', async () => {
+  await check('내 도구와 붙이기 화면은 기본 도구를 권하지 않고, 말로 새로 만들기를 보인다', async () => {
     if (!await page.isVisible('#mine')) await page.click('#foldmenu')
-    await page.click('#mine'); assert.deepEqual(await page.locator('#docs .list [data-at^="sample:"] b').allTextContents(), ['상담 기록', '제출물 확인', '관찰 기록', '세특 점검'])
+    await page.click('#mine'); await page.waitForSelector('#docs[open]'); assert.deepEqual(await page.locator('#docs .list button b').allTextContents(), ['말로 새로 만들기'])
     if (shots) await page.screenshot({path: path.join(shots, '내 도구.png')})
+    await page.click('#addpage'); await page.waitForSelector('#pagepick[open]'); assert.equal(await page.locator('#pagepick [data-at^="sample:"]').count(), 0); assert.doesNotMatch(await page.textContent('#pagepick'), /기본 도구/)
+    if (shots) await page.screenshot({path: path.join(shots, '붙이기.png')})
+    await page.click('#mine'); await page.click('#docs [data-at="new"]'); assert.equal(await page.inputValue('#input'), '화면 도구 만들어 줘. '); await page.fill('#input', '')
   })
 
   await open('제출물 확인')

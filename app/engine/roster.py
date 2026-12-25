@@ -18,6 +18,9 @@ from spots import own_text, paragraphs
 
 NAME = re.compile(r"(?:학생)?(?:성명|이름)|학생명")
 NUMBER = re.compile(r"학번|학생번호")
+CHARGE = re.compile(r"(?:업무분장|분장업무|담당업무|업무내용|분장내용)(?:내용|내역)?")
+WHO = re.compile(NAME.pattern + r"|교사명|담당자|담당교사")
+SUBJECT = re.compile(r"교과목?|과목|직위|직급|연번|순번?|번호|No\.?", re.I)
 ORDER = re.compile(r"번호|번|출석번호")
 PERSON = re.compile(r"[가-힣]{2,5}|[A-Za-z][A-Za-z .'-]{1,39}")
 LIKELY = 0.1  # 등록된 이름이라 그냥 글에서 이름을 찾을 때(privacy.SURE)보다 낮게 잡는다
@@ -31,7 +34,7 @@ def _grids(path: Path) -> tuple[list[str], list[list[list]]]:
     import privacy
     data, ext = path.read_bytes(), path.suffix.lower()
     if data[:2] == b"PK" and ext in (".xls", ".xlsx"):  # 이름만 xls인 xlsx도 있다
-        return privacy.extract(Path("명단.xlsx"), data)
+        return privacy.extract(Path("명단.xlsx"), data)[0], privacy.sheets(data)[1] + privacy._inner(data)[1]  # 합친 칸 밑에 남은 옛 값은 명단이 아니다
     if ext == ".xls":
         import xlrd
         try:
@@ -47,6 +50,38 @@ def _grids(path: Path) -> tuple[list[str], list[list[list]]]:
     if ext not in (".xlsx", ".csv", ".hwpx"):
         raise EditError("엑셀(xlsx, xls, csv)이나 한글(hwpx, hwp)로 된 명단을 넣어 주세요.")
     return privacy.extract(path, data)
+
+
+def charges(path: str) -> dict:
+    """업무분장표에서 자리마다 맡은 업무를 읽는다. 업무분장 머리글이 있는 표만 보고, 합쳐져 빈 칸은 윗줄에서 이어 준다.
+    rows는 {place(부서와 자리), name(성명, 있을 때), text}다. 교사가 고른 줄만 앱이 적어 두고 나머지는 버린다."""
+    rows, text, width = [], None, 0
+    for grid in _grids(Path(path))[1]:
+        size = max((len(line) for line in grid), default=0)
+        if size != width:  # 열 수가 같으면 쪽마다 나뉜 같은 표로 보고 앞 표의 머리글을 이어 쓴다
+            text, width = None, size
+        above: list[str] = []
+        for line in grid:
+            cells = [str(cell if cell is not None else "").replace("\r\n", "\n").strip() for cell in line] + [""] * (size - len(line))
+            keys = [_key(cell) for cell in cells]
+            at = next((n for n, key in enumerate(keys) if CHARGE.fullmatch(key)), None)
+            who = next((n for n, key in enumerate(keys) if WHO.fullmatch(key)), None)
+            if at is not None and (who is not None or text is None and sum(map(bool, keys)) > 1):  # 제목 줄이나 값이 "업무분장"인 칸은 머리글이 아니다
+                text, name, above = at, who, []
+                end = next((n for n in range(at + 1, size) if keys[n]), size)  # 업무분장 머리글이 여러 칸에 걸쳐 있으면 그 칸을 모두 읽는다
+                heads = [n for n in range(at) if not SUBJECT.fullmatch(keys[n])]
+                continue
+            whole = "" if text is None else ", ".join(filter(None, cells[text:end]))
+            if not whole:
+                continue
+            own = [re.sub(r"\s*\n\s*", "", cells[n]) for n in heads]  # 칸 안에서 줄을 바꾼 부서 이름은 붙인다
+            first = next((n for n, cell in enumerate(own) if cell), len(own))
+            own = above = [*above[:first], *own[first:]]  # 처음 적힌 칸보다 왼쪽은 윗줄과 합쳐진 칸이다
+            rows.append({"place": " ".join(cell for n, cell in zip(heads, own) if cell and n != name),
+                         "name": (own[heads.index(name)] if name in heads else cells[name]) if name is not None else "", "text": whole})
+    if not rows:
+        raise EditError("이 파일에서 업무분장 표를 찾지 못했습니다. 표에서 맡은 업무를 복사해 붙여 넣어 주세요.")
+    return {"rows": rows}
 
 
 def read(path: str) -> dict:

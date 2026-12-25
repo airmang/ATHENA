@@ -17,7 +17,7 @@ try {
     works.push({...works[0], id: '셋째', title: '셋째', documents: [{name: '표.xlsx', versions: [{n: 1}]}]})
     window.ask = []; window.gates = []; window.lines = []
     window.agent = {
-      onShow: show => show('main'), onFiles() {}, onChange() {}, onSaying() {}, onPrefs() {}, onNotice() {},
+      onShow: show => show('main'), onFiles() {}, onChange() {}, onSaying() {}, onPrefs() {}, onPane() {}, onNotice() {},
       async do(name, a) {
         if (name === 'underline') return new Promise((resolve, reject) => lines.push({a: structuredClone(a), resolve, reject}))
         if (name === 'pick') return ['합성.txt']
@@ -294,7 +294,7 @@ try {
       // 일이 달라졌다는 소식. 앱에서 오는 것처럼 늘 새 사본을 준다
       rig.push = (id, more) => { const next = structuredClone({...rig.works.find(w => w.id === id), ...more, updated: new Date().toISOString()}); rig.works = rig.works.map(w => w.id === id ? next : w); rig.change(next) }
       window.agent = {
-        onShow() {}, onFiles() {}, onPrefs() {}, onNotice() {}, onChange(f) { rig.change = f }, onSaying(f) { rig.saying = f },
+        onShow() {}, onFiles() {}, onPrefs() {}, onPane() {}, onNotice() {}, onChange(f) { rig.change = f }, onSaying(f) { rig.saying = f },
         async do(name, a) {
           rig.calls.push(name)
           if (name === 'pick') return rig.picks
@@ -367,6 +367,13 @@ try {
     // 보호를 끄고 다시 넣으면 모두 들어가므로 넣지 않았다는 알림이 남아 있으면 안 된다.
     await rig(() => document.getElementById('protect').click()); await page.click('#attach'); await wait(50)
     assert.match(await text('#files'), /나\.zip/); assert.equal(await page.locator('#notice').isVisible(), false)
+  })
+  await scene('보호를 끄며 쓰다 만 다른 글로 가면 앞의 자료를 뺀 알림을 지운다', {works: works(), picks: ['가.txt', '나.zip']}, async ({page, open, rig, wait, text}) => {
+    const click = id => rig(id => document.getElementById(id).click(), id)
+    await click('bare'); await page.click('#attach'); await wait(50); assert.match(await text('#files'), /나\.zip/) // 보호를 끈 새 일에 쓰다 만 글
+    await open('첫째'); await page.click('#new'); await page.click('#attach'); await wait(50)
+    assert.match(await text('#notice'), /압축 파일은/); assert.doesNotMatch(await text('#files'), /나\.zip/)
+    await click('protect'); assert.match(await text('#files'), /나\.zip/); assert.equal(await page.locator('#notice').isVisible(), false)
   })
   await scene('넣지 못하는 파일만 거듭 골라도 까닭은 한 번만 보인다', {works: works(), picks: ['나.zip']}, async ({page, open, wait, text}) => {
     await open('첫째'); await page.click('#attach'); await wait(50); await page.click('#attach'); await wait(50)

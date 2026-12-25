@@ -1,4 +1,5 @@
 import io
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -157,3 +158,107 @@ def test_아테나의_점검_결과도_읽고_표가_없으면_알린다(tmp_pat
     book.save(file)
     with pytest.raises(setuk.EditError):
         setuk.written(str(file))
+
+
+NEIS = ["학년도", "학기", "학년", "학생개인번호", "과목", "과목코드", "반/번호", "성명", "학적변동\r\n구분", "세부능력 및 특기사항", "영재·발명교육 기록사항"]
+
+
+def _neis(*rows) -> bytes:
+    """나이스에서 받은 양식과 같은 짜임. 모든 칸이 inlineStr 글이고 sharedStrings는 비어 있다. 사람과 글은 지어낸 것이다."""
+    from xml.sax.saxutils import escape
+    lines = [NEIS] + [["2026", "2", "2", f"100000{n:04}", "가상 과목", "9000000001", seat, name, "재학", text, None] for n, (seat, name, text) in enumerate(rows, 1)]
+    cell = lambda at, r, v, s: f'<c r="{at}{r}" s="{s}"' + (f' t="inlineStr"><is><t>{escape(v, {chr(13): "&#xd;", chr(10): "&#xa;"})}</t></is></c>' if v else "></c>")
+    body = "".join(f'<row r="{r}">' + "".join(cell(at, r, v, 1 if r == 1 else 2) for at, v in zip("ABCDEFGHIJK", line)) + "</row>\n" for r, line in enumerate(lines, 1))
+    main, office, package = "http://schemas.openxmlformats.org/spreadsheetml/2006/main", "http://schemas.openxmlformats.org/officeDocument/2006/relationships", "http://schemas.openxmlformats.org/package/2006"
+    kind = "application/vnd.openxmlformats-officedocument.spreadsheetml."
+    xf = lambda more: f'<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="true"><alignment wrapText="true" {more} vertical="center"/></xf>'
+    parts = {
+        "[Content_Types].xml": f'<Types xmlns="{package}/content-types"><Default ContentType="application/vnd.openxmlformats-package.relationships+xml" Extension="rels"/><Default ContentType="application/xml" Extension="xml"/>'
+                               + "".join(f'<Override ContentType="{kind}{k}+xml" PartName="/xl/{p}.xml"/>' for k, p in (("sharedStrings", "sharedStrings"), ("styles", "styles"), ("sheet.main", "workbook"), ("worksheet", "worksheets/sheet1"))) + "</Types>",
+        "_rels/.rels": f'<Relationships xmlns="{package}/relationships"><Relationship Id="rId1" Target="xl/workbook.xml" Type="{office}/officeDocument"/></Relationships>',
+        "xl/sharedStrings.xml": f'<sst count="0" uniqueCount="0" xmlns="{main}"/>',
+        "xl/styles.xml": f'<styleSheet xmlns="{main}"><numFmts count="0"/><fonts count="1"><font><sz val="11.0"/><name val="Calibri"/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+                         f'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>{xf("horizontal=" + chr(34) + "center" + chr(34))}{xf("")}</cellXfs></styleSheet>',
+        "xl/workbook.xml": f'<workbook xmlns="{main}" xmlns:r="{office}"><sheets><sheet name="과목별세부능력및특기사항" r:id="rId3" sheetId="1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{package}/relationships">' + "".join(f'<Relationship Id="rId{n}" Target="{t}.xml" Type="{office}/{k}"/>' for n, t, k in ((1, "sharedStrings", "sharedStrings"), (2, "styles", "styles"), (3, "worksheets/sheet1", "worksheet"))) + "</Relationships>",
+        "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{main}"><dimension ref="A1"/><sheetData>\n{body}</sheetData></worksheet>',
+    }
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as file:
+        for name, part in parts.items():
+            file.writestr(name, '<?xml version="1.0" encoding="UTF-8"?>\n' + part)
+    return out.getvalue()
+
+
+def _filled(tmp_path, draft, form):
+    spots, target = [row["spot"] for row in setuk.check(draft)["rows"]], tmp_path / "채움.xlsx"
+    plan = setuk.fill(draft, spots, form)
+    assert not target.exists()
+    assert setuk.fill(draft, spots, form, str(target), plan["mark"]) == plan
+    plan.pop("mark")
+    return plan, target
+
+
+def test_나이스_양식의_세특_칸만_채우고_나머지는_그대로_둔다(tmp_path):
+    draft = _made(["20103", "강하늘", "정렬을 <견줌> & 정리함.", "강", "활동지", ""], ["1/12", "박서연", "새로 씀.", "중", "메모", ""],
+                  ["20205", "윤도현", "같은 글.", "중", "메모", ""], ["20206", "근거없음", "쓰지 않음.", "중", "", ""])
+    form = _neis(("1/3", "강하늘", None), ("1/12", "박서연", "전에 쓴 글."), ("2/5", "윤도현", "같은 글."), ("2/6", "근거없음", "그대로."), ("2/7", "남은학생", "남긴 글."))
+    plan, target = _filled(tmp_path, draft, form)
+    assert plan == {"filled": 3, "subject": "가상 과목", "replaced": ["박서연"], "missing": []}
+    before, after = load_workbook(io.BytesIO(form)).active, load_workbook(target).active
+    assert [after.cell(r, 10).value for r in range(2, 7)] == ["정렬을 <견줌> & 정리함.", "새로 씀.", "같은 글.", "그대로.", "남긴 글."]
+    for old, new in zip(before.iter_rows(), after.iter_rows()):
+        for a, b in zip(old, new):
+            assert (a.value == b.value or a.column == 10) and a.style_id == b.style_id and b.data_type != "f"
+    with zipfile.ZipFile(io.BytesIO(form)) as a, zipfile.ZipFile(target) as b:  # 나이스가 만든 다른 부분은 바이트까지 그대로다
+        assert a.namelist() == b.namelist() and [n for n in a.namelist() if a.read(n) != b.read(n)] == ["xl/worksheets/sheet1.xml"]
+        assert b"<v>" not in b.read("xl/worksheets/sheet1.xml")  # 나이스처럼 글을 칸 안에 적는다
+
+
+def test_나이스_양식에서_누구인지_분명하지_않으면_채우지_않는다(tmp_path):
+    draft = _made(["20101", "김하나", "가.", "강", "메모", ""], ["20209", "이두리", "나.", "강", "메모", ""], ["", "박세나", "다.", "강", "메모", ""],
+                  ["", "최네모", "라.", "강", "메모", ""], ["", "정다섯", "마.", "강", "메모", ""], ["20105", "정다섯", "바.", "강", "메모", ""], ["1000000007", "한일곱", "사.", "강", "메모", ""])
+    form = _neis(("1/1", "김하나", None), ("2/8", "이두리", None), ("1/3", "박세나", None), ("2/3", "박세나", None), ("1/4", "최네모", None), ("1/5", "정다섯", None), ("1/7", "한일곱", None), ("2/7", "한일곱", None), ("2/1", "김하나", None))
+    plan, target = _filled(tmp_path, draft, form)
+    # 번호가 다른 이두리, 번호 없이 이름이 같은 박세나, 초안에 같은 이름이 또 있는데 번호가 없는 정다섯은 뺀다. 이름만 있어도 하나뿐이면 채운다
+    assert plan["filled"] == 4 and plan["missing"] == ["20209 이두리", "박세나", "정다섯"]
+    assert [load_workbook(target).active.cell(r, 10).value for r in range(2, 11)] == ["가.", None, None, None, "라.", "바.", "사.", None, None]
+
+
+def test_나이스_양식에_번호가_다르거나_초안에_같은_이름이_있으면_이름만으로_채우지_않는다():
+    form = _neis(("1/3", "강하늘", None))  # 개인번호 1000000001
+    other = _made(["1000000002", "강하늘", "가.", "강", "메모", ""])
+    twins = _made(["", "강하늘", "가.", "강", "메모", ""], ["20103", "강하늘", "나.", "강", "메모", ""])  # 둘째는 확인하지 않았다
+    seats = _made(["3", "강하늘", "가.", "강", "메모", ""], ["3", "강하늘", "나.", "강", "메모", ""])  # 반 없이 번호만 적어 누구인지 모른다
+    for draft in (other, twins, seats):
+        assert setuk.fill(draft, ["0!C4"], form)["filled"] == 0
+
+
+def test_시트가_더_있거나_확인한_뒤_바뀐_양식에는_채우지_않는다(tmp_path):
+    draft, form, target = _made(["20103", "강하늘", "가.", "강", "메모", ""]), _neis(("1/3", "강하늘", None)), tmp_path / "채움.xlsx"
+    book, out = load_workbook(io.BytesIO(form)), io.BytesIO()
+    book.create_sheet("세특")
+    book.save(out)
+    with pytest.raises(setuk.EditError, match="양식이 아닙니다"):
+        setuk.fill(draft, ["0!C4"], out.getvalue(), str(target))
+    seen = setuk.fill(draft, ["0!C4"], form)["mark"]
+    with pytest.raises(setuk.EditError, match="바뀌어"):
+        setuk.fill(draft, ["0!C4"], _neis(("1/3", "강하늘", "그새 쓴 글.")), str(target), seen)
+    assert not target.exists()
+
+
+def test_나이스_양식이_아니면_알려_준다():
+    draft = _made(["20101", "김하나", "가.", "강", "메모", ""])
+    for form in (draft, b"not excel"):
+        with pytest.raises(setuk.EditError, match="나이스"):
+            setuk.fill(draft, ["0!C4"], form)
+
+
+def test_나이스_양식을_자료로_넣으면_학생개인번호도_가린다(tmp_path):
+    import privacy
+    source, desk = tmp_path / "양식.xlsx", tmp_path / "desk"
+    desk.mkdir()
+    source.write_bytes(_neis(("1/3", "강하늘", "토론에서 근거를 들어 말함."), ("1/12", "박서연", None)))
+    privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(desk)}])
+    sent = " ".join(str(v) for row in load_workbook(desk / source.name).active.iter_rows(values_only=True) for v in row)
+    assert not [v for v in ("1000000001", "1000000002", "강하늘", "박서연") if v in sent] and "9000000001" in sent

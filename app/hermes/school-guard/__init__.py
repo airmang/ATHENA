@@ -42,6 +42,7 @@ READ = {"work_files", "file_read", "hwpx_spots", "hwpx_tables", "sheet_read", "s
         "tool_search", "tool_describe"}
 MAKING, MADE = {"image_generate": "그림", "text_to_speech": "소리"}, "만든 것"  # 파일을 만드는 헤르메스 도구와, 작업 폴더에서 그 파일을 둘 자리
 MOVING = threading.Lock()
+DRAWN = set()  # 이 엔진이 그린 그림의 내용
 REVIEWERS = set()  # 검토 담당으로 본 담당 번호
 GROUND = 0.5  # 지금 기억에 없던 두 글자 묶음 가운데 교사의 말에 있는 몫이 이보다 적으면 교사에게 묻는다
 RECENT = 4000  # 교사의 말은 마지막 이만큼만 본다. 긴 대화의 말을 다 모으면 아무 글이나 근거가 있는 것처럼 보인다
@@ -288,7 +289,8 @@ def _keep(tool_name, args, result, session_id, conversation_id, masked=False):
 
 
 def _mask(place, value, tool="", seen=False, loose=False):
-    """도구 한 번의 글을 모아 일의 가리개에 맡긴다. 숫자로 온 학번도 바뀐 것만 글로 돌려준다. seen이면 아는 이름만 가린다."""
+    """도구 한 번의 글을 모아 일의 가리개에 맡긴다. 숫자로 온 학번도 바뀐 것만 글로 돌려준다. seen이면 아는 이름만 가린다.
+    place의 picture는 가릴 수 없는 그림이 함께 나간다는 표시이고, 앱이 보고 교사에게 경고한다."""
     def walk(v, change):
         if isinstance(v, dict):
             # 인수의 키는 도구 규격이다. 결과의 키에는 이름도 올 수 있다.
@@ -312,7 +314,7 @@ def _mask(place, value, tool="", seen=False, loose=False):
     urls = [] if loose else [unquote_plus(url, errors="strict") for url in addresses]
     line = http.client.HTTPConnection("127.0.0.1", place["port"], timeout=120 if tool else 660)  # 결과는 앱의 가리개가 답 없는 요청을 끊는 10분보다 길게. 요청은 헤르메스가 도구를 포기하는 7분보다 짧게 두어 뒤늦게 나가지 않게
     try:
-        line.request("POST", "/", json.dumps({"key": place["key"], "do": "mask", "marked": bool(tool) or place["marked"], "seen": seen, "texts": texts + urls}, ensure_ascii=False).encode())
+        line.request("POST", "/", json.dumps({"key": place["key"], "do": "mask", "marked": bool(tool) or place["marked"], "seen": seen, "picture": place.get("picture", False), "texts": texts + urls}, ensure_ascii=False).encode())
         out = json.loads(line.getresponse().read())["ok"]
     finally:
         line.close()
@@ -343,6 +345,17 @@ def _aim(desk, args, protect):
     return args
 
 
+def _picture(args):
+    """이 PC의 그림을 밑그림으로 보내는지. 이 엔진이 그린 그림 그대로면 세지 않는다. code_run이 교사의 사진을 어느 자리에든 둘 수 있어 자리가 아니라 내용으로 본다."""
+    def drawn(name):
+        try:
+            return hashlib.sha256(Path(name).read_bytes()).hexdigest() in DRAWN
+        except (OSError, ValueError):
+            return False
+    names = [args.get("image_url"), *(args.get("reference_image_urls") or [])]
+    return any(name and not re.match("https?://", str(name), re.I) and not drawn(name) for name in names)
+
+
 def _made(desk, tool_name, result):
     """헤르메스가 제 자리에 만든 파일을 작업 폴더로 옮기고 AI에게는 거기서 부를 이름만 준다. 만들지 못했으면 None."""
     try:
@@ -358,6 +371,7 @@ def _made(desk, tool_name, result):
         with MOVING:  # 헤르메스는 그림 여럿을 함께 그린다. 같은 번호를 고르지 않게 한다
             at = next(at for n in range(1, 10000) if not (at := home / f"{MAKING[tool_name]} {n}{file.suffix}").exists())
             shutil.move(file, at)
+        DRAWN.add(hashlib.sha256(at.read_bytes()).hexdigest())
         names.append(f"작업/{MADE}/{at.name}")
     return json.dumps({"files": names}, ensure_ascii=False)
 
@@ -394,8 +408,8 @@ def _run(tool_name="", args=None, next_call=None, session_id="", conversation_id
         if "result" not in data or not found:
             return False
         return found[1] in {
-            "school_main": {"works_list", "duties_read", "work_tell"},
-            "school_office": {"works_past", "text_write", "form_copy", "hwpx_edit", "hwpx_format",
+            "school_main": {"works_list", "duties_read", "work_tell", "app_read", "app_change"},
+            "school_office": {"works_past", "app_read", "app_change", "text_write", "form_copy", "hwpx_edit", "hwpx_format",
                               "sheet_build", "sheet_edit", "slides_build", "slides_edit"},
             "hwpx_school": {"exam_kit_write"},
             "hwpx_tools": {"get_document_plan_schema"},
@@ -409,9 +423,10 @@ def _run(tool_name="", args=None, next_call=None, session_id="", conversation_id
         if tool_name == "delegate_task":
             from gateway.session_context import declare_stateless_channel
             declare_stateless_channel()
-        if place is not False and tool_name in ("web_search", "web_extract", "delegate_task"):
-            checked = args = _mask(place, args, tool_name, seen=True)
         desk = Path(_note(session, "desk").read_text(encoding="utf-8")) if tool_name in MAKING else None
+        if place is not False and tool_name in ("web_search", "web_extract", "delegate_task", *MAKING):
+            place["picture"] = tool_name == "image_generate" and _picture(_aim(desk, args, True))
+            checked = args = _mask(place, args, tool_name, seen=True)
         try:
             result = next_call(_aim(desk, args, place is not False) if desk else args)
         except Exception as error:

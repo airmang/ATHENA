@@ -1,5 +1,6 @@
 """합성 자료로 가리개가 초안과 범위를 분리하는지 확인한다."""
 import json
+import os
 
 import pytest
 
@@ -80,7 +81,8 @@ def test_PC의_도구는_보호를_끈_말에서만_쓴다(school_guard, monkeyp
 
 
 @pytest.mark.parametrize("guard", ["false", '{"port": 1, "key": "x"}'])
-def test_그림과_소리는_작업_폴더로_옮기고_보호를_켜면_일_폴더_밖의_그림을_보내지_않는다(school_guard, tmp_path, guard):
+def test_그림과_소리는_작업_폴더로_옮기고_보호를_켜면_일_폴더_밖의_그림을_보내지_않는다(school_guard, tmp_path, monkeypatch, guard):
+    monkeypatch.setattr(school_guard, "_mask", lambda place, value, *_, **__: value)  # 앱의 가리개는 켜지 않았다
     desk, cache = tmp_path / "일", tmp_path / "캐시"
     (desk / "작업").mkdir(parents=True)
     cache.mkdir()
@@ -108,6 +110,57 @@ def test_그림과_소리는_작업_폴더로_옮기고_보호를_켜면_일_폴
     before = len(asked)
     call("image_generate", {"prompt": "고쳐", "reference_image_urls": ["../밖.png"]}, ["a.png"])
     assert (len(asked) > before) == (guard == "false")  # 보호를 끈 일은 막지 않는다
+
+
+def test_보호를_켠_일은_그림_설명과_소리로_바꿀_글도_가리고_이_PC의_그림을_보낼_때_앱에_알린다(school_guard, tmp_path, monkeypatch):
+    desk = tmp_path / "일"
+    (desk / "작업").mkdir(parents=True)
+    school_guard._note("메인", "open").parent.mkdir()
+    for kind, text in (("open", ""), ("guard", '{"port": 1, "key": "x"}'), ("desk", str(desk))):
+        school_guard._note("메인", kind).write_text(text, encoding="utf-8")
+    asked, told, sent = [], [], []
+
+    class Local:
+        def __init__(self, *_, **__):
+            pass
+
+        def request(self, method, path, body):
+            asked.append(json.loads(body))
+
+        def getresponse(self):
+            import io
+            return io.BytesIO(json.dumps({"ok": [t.replace("김가람", "[학생1]") for t in asked[-1]["texts"]]}).encode())
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(school_guard.http.client, "HTTPConnection", Local)
+
+    def call(name, args):
+        asked.clear()
+        school_guard._run(name, args, lambda given: sent.append(given) or "{}", session_id="메인")
+        told.append(asked[0]["picture"])
+        return sent[-1]
+    assert call("text_to_speech", {"text": "김가람 축하합니다"}) == {"text": "[학생1] 축하합니다"}
+    assert call("image_generate", {"prompt": "김가람이 달리는 모습"}) == {"prompt": "[학생1]이 달리는 모습"}
+    assert told == [False, False]
+    drawn, made = tmp_path / "a.png", desk / "작업" / "만든 것"
+    drawn.write_bytes(b"new")
+    school_guard._run("image_generate", {"prompt": "운동회"}, lambda _: json.dumps({"success": True, "image": str(drawn)}), session_id="메인")
+    (made / "사진1.jpg").write_bytes(b"photo")  # code_run이 교사의 사진을 AI가 그린 그림 옆에 둔 것
+    (desk / "작업" / "사진1.jpg").write_bytes(b"photo")
+    told.clear()
+    for names in ({"image_url": "작업/만든 것/그림 1.png"}, {"image_url": str(made / "그림 1.png")}, {"reference_image_urls": ["https://example.com/a.png"]}):
+        call("image_generate", {"prompt": "고쳐", **names})
+    assert told == [False] * 3  # AI가 그린 그림과 웹의 그림
+    told.clear()
+    for name in ("작업/사진1.jpg", "작업/만든 것/사진1.jpg", "작업/만든 것/../사진1.jpg", str(desk / "작업" / "사진1.jpg")):
+        call("image_generate", {"prompt": "고쳐", "image_url": name})
+        call("image_generate", {"prompt": "고쳐", "reference_image_urls": ["작업/만든 것/그림 1.png", name]})
+    assert told == [True] * 8
+    sent.clear()  # file:// 주소는 파일로 열리지 않는다. 윈도에서는 아예 보내지 않는다
+    school_guard._run("image_generate", {"prompt": "고쳐", "image_url": (desk / "작업" / "사진1.jpg").as_uri()}, lambda given: sent.append(given) or "{}", session_id="메인")
+    assert not any(os.path.isfile(given["image_url"]) for given in sent)
 
 
 def test_명단_등록_응답을_확인하기_전에_검사할_글을_보내지_않는다(tmp_path, school_guard):

@@ -45,6 +45,14 @@ const chosen = files => { if (!files.every(f => picked.has(f))) throw new WorkEr
 
 // 앱을 다시 켤 때 넘길 것. 설치한 앱은 아무것도 넘기지 않는다(탐색기에서 받았던 파일이 다시 붙지 않게). 개발 실행은 시작 파일이 있어야 한다.
 const anew = () => app.isPackaged ? [] : process.argv.slice(1).filter(arg => arg !== '--hidden')
+// 끝내는 중(하던 일을 멈추고 도구와 엔진을 닫는 십여 초)에 다시 켜면 여기에 적어 두고, 다 끝난 뒤 새로 켠다. 넘어온 파일도 함께 넘긴다.
+// null이면 아무도 켜지 않았고, false면 설치나 제거가 끝내기를 기다리므로 켜지 않는다.
+let back = null
+function comeBack(files = []) {
+  if (back === false) return
+  if (!back) new Notification({title: '아테나를 끝내는 중입니다', body: '다 끝나면 다시 켭니다. 잠시만 기다려 주세요.'}).show()
+  back = [...back || [], ...files]
+}
 const sure = (message, detail, yes = '지우기') => dialog.showMessageBoxSync(win, {type: 'warning', message, detail, buttons: ['그대로 두기', yes], defaultId: 0, cancelId: 0, noLink: true}) === 1
 const shared = () => path.join(app.getPath('documents'), '아테나 문서 도구')
 async function connect({ai, keep, key, address, model}) { // keep: 새 일을 맡길 AI는 바꾸지 않는다. true면 끊긴 일을 다시 잇고, 'hold'면 연결만 하고 다시 보내지 않는다(다른 일에서 다시 연결했을 때)
@@ -167,8 +175,8 @@ const commands = {
   learned: () => works.hermes.learned(),
   skills: () => works.hermes.school(),
   soul: () => works.hermes.soulText(),
-  saveSoul: ({text}) => works.hermes.saveSoul(text),
-  resetSoul: () => sure('처음 글로 되돌릴까요?', '고친 말투와 태도가 없어지고, 새로 맡기는 일부터 처음 글을 씁니다.', '되돌리기') && (works.hermes.resetSoul(), true),
+  saveSoul: ({text}) => works.saveSoul(text),
+  resetSoul: () => sure('처음 글로 되돌릴까요?', '고친 말투와 태도가 없어지고, 하던 대화도 다음 말부터 처음 글을 씁니다.', '되돌리기') && (works.resetSoul(), true),
   // 화면에서 되살리는 길이 없어 먼저 묻는다. 학교 양식 빼기도 같다.
   forget: item => {
     const back = item.kind === 'changed'
@@ -186,6 +194,7 @@ const commands = {
   rewriteSkill: change => works.rewriteSkill(change),
   rule: answer => works.rule(answer),
   permit: answer => works.permit(answer),
+  change: answer => works.change(answer),
   restoreMemory: item => works.restoreMemory(item),
   giveSkill: async item => {
     const {found, pairs, name, seal} = await works.hermes.give(item), left = found.filter(word => !pairs.some(p => p.real === word))
@@ -258,7 +267,12 @@ const commands = {
   toggleTimed: ask => works.toggleTimed(ask),
   dropTimed: ({id, text}) => sure('이 예약을 지울까요?', `${text}\n\n앞으로 이 일을 하지 않습니다. 이미 한 일과 만든 문서는 그대로 남습니다.`) && (works.dropTimed(id), true),
   late: ({go, ids}) => works.late({go: Boolean(go), ids: [].concat(ids || []).map(String)}),
-  duties: () => ({list: works.school.duties(), year: works.school.keptCalendar()}),
+  duties: () => ({list: works.school.duties(), charge: works.school.charge(), year: works.school.keptCalendar()}),
+  readCharge: async () => {
+    const {filePaths: [file]} = await dialog.showOpenDialog(win, {title: '업무분장표 고르기', properties: ['openFile'], filters: [{name: '한글, 엑셀', extensions: ['hwp', 'hwpx', 'xlsx', 'xls', 'csv']}]})
+    return file ? works.school.readCharge(file) : null
+  },
+  keepCharge: text => works.school.keepCharge(text),
   keepDuty: duty => works.school.keepDuty(duty),
   dropDuty: ({id, text}) => sure('이 일을 목록에서 지울까요?', `${text}\n\n이미 맡긴 일과 만든 문서는 그대로 남습니다.`) && (works.school.dropDuty(id), true),
   findSchools: ({name, key}) => works.school.findSchools({name: String(name), key: key && String(key)}),
@@ -284,6 +298,21 @@ const commands = {
     if (!filePath) return
     if (works.inside(filePath)) throw new WorkError('아테나가 쓰는 폴더에는 저장할 수 없습니다. 다른 폴더를 골라 주세요.')
     return works.saveSure({id, name, n}, filePath)
+  },
+  // 나이스에서 받은 세특 양식에 확인한 학생을 채운다. 받은 파일은 그대로 두고 새 파일로 저장한다. 나이스에 올리는 것은 교사가 한다.
+  fillNeis: async ask => {
+    const [form] = (await dialog.showOpenDialog(win, {title: '나이스에서 받은 세특 양식 고르기', properties: ['openFile'], filters: [{name: '엑셀', extensions: ['xlsx']}]})).filePaths
+    if (!form) return
+    const {filled, subject, replaced, missing, mark} = await works.saveSure(ask, '', form)
+    const detail = [filled && '채우지 않는 학생의 칸은 받은 그대로 둡니다.', replaced.length && `양식에 이미 있던 글이 새 글로 바뀌는 학생 ${replaced.length}명: ${replaced.join(', ')}`,
+      missing.length && `양식에서 이름과 번호가 맞는 자리를 찾지 못해 빼는 학생 ${missing.length}명: ${missing.join(', ')}`].filter(Boolean).join('\n\n')
+    if (!filled) throw new WorkError(`${detail} 과목과 반이 맞는 양식인지 봐 주세요.`)
+    const {response} = await dialog.showMessageBox(win, {type: 'question', message: `"${subject}" 양식에 ${filled}명을 채웁니다.`, detail, buttons: ['그만두기', '채워서 저장하기'], cancelId: 0, defaultId: 1, noLink: true})
+    if (!response) return
+    const {filePath} = await dialog.showSaveDialog(win, {title: '채운 양식 저장', defaultPath: form.replace(/\.xlsx$/i, ' 채움.xlsx'), filters: [{name: '엑셀', extensions: ['xlsx']}]})
+    if (!filePath) return
+    if (path.resolve(filePath).toLowerCase() === path.resolve(form).toLowerCase()) throw new WorkError('나이스에서 받은 파일은 그대로 둡니다. 다른 이름으로 저장해 주세요.')
+    return (await works.saveSure(ask, filePath, form, mark)).filled
   },
   pairs: ({id}) => works.pairs(id),
   spread: ({id, name, text}) => works.spread(id, name, text),
@@ -364,7 +393,7 @@ const commands = {
   },
   wipe: () => works.alone(async () => {
     if (works.running.size) throw new WorkError('하는 중인 일이 끝나거나 멈춘 뒤에 지울 수 있습니다.')
-    if (!sure('아테나에 둔 것을 모두 지울까요?', '맡긴 일과 문서, AI에 보낸 기록, 배운 것, 학교 양식, 시간표와 학사일정, 맡은 일과 마감, 아바타, 학교 AI 설정, ChatGPT 연결을 이 PC에서 지우고 앱을 처음 상태로 다시 켭니다. 다른 곳에 저장한 문서와 Claude Code의 로그인은 남습니다. 되돌릴 수 없습니다.', '모두 지우기')) return false
+    if (!sure('아테나에 둔 것을 모두 지울까요?', '맡긴 일과 문서, AI에 보낸 기록, 배운 것, 학교 양식, 시간표와 학사일정, 업무분장, 맡은 일과 마감, 아바타, 학교 AI 설정, ChatGPT 연결을 이 PC에서 지우고 앱을 처음 상태로 다시 켭니다. 다른 곳에 저장한 문서와 Claude Code의 로그인은 남습니다. 되돌릴 수 없습니다.', '모두 지우기')) return false
     desk.forget(); beta?.stop()
     const left = await works.wipe()
     if (left.length) dialog.showMessageBoxSync({type: 'warning', message: '지우지 못한 것이 있습니다.', detail: `다른 프로그램에서 열려 있는 파일이 있으면 닫고 아래 폴더를 직접 지워 주세요.\n\n${left.join('\n')}`})
@@ -384,7 +413,7 @@ const commands = {
     const {filePaths: [file]} = await dialog.showOpenDialog(win, {title: '옮길 파일 고르기', properties: ['openFile'], filters: [{name: '아테나 옮기기 파일', extensions: ['athena']}]})
     if (!file) return false
     const got = await move.unpack(works, file, String(password), app.getVersion()), mine = works.list().length - 1
-    if (!sure('이 PC의 아테나를 가져온 것으로 바꿀까요?', `${new Date(got.at).toLocaleString('ko-KR')}에 만든 파일이고 일 ${got.works}개가 들어 있습니다.\n\n${mine ? `지금 이 PC에 있는 일 ${mine}개와 ` : '이 PC의 '}배운 것, 학교 양식, 학사일정, 맡은 일과 마감, 내 페이지와 페이지에 적은 기록(상담 기록 등)은 없어지고 가져온 것으로 바뀝니다. 합쳐지지 않습니다. AI 연결, 학교 AI, 시간표 설정은 이 PC의 것을 그대로 둡니다. 되돌릴 수 없습니다.`, '바꾸기')) { move.drop(works); return false }
+    if (!sure('이 PC의 아테나를 가져온 것으로 바꿀까요?', `${new Date(got.at).toLocaleString('ko-KR')}에 만든 파일이고 일 ${got.works}개가 들어 있습니다.\n\n${mine ? `지금 이 PC에 있는 일 ${mine}개와 ` : '이 PC의 '}배운 것, 학교 양식, 학사일정, 업무분장, 맡은 일과 마감, 내 페이지와 페이지에 적은 기록(상담 기록 등)은 없어지고 가져온 것으로 바뀝니다. 합쳐지지 않습니다. AI 연결, 학교 AI, 시간표 설정은 이 PC의 것을 그대로 둡니다. 되돌릴 수 없습니다.`, '바꾸기')) { move.drop(works); return false }
     desk.forget() // 앞에 쓰던 글이 가져온 대화에 나타나지 않게 한다
     await tool.close() // 띄워 둔 도구가 늦게 옮기는 것이 가져온 기록을 덮지 않게 먼저 닫는다
     const left = await move.apply(works, got)
@@ -445,9 +474,10 @@ ipcMain.handle('do', async (event, name, args = {}) => {
 function show(id, text) { open(); const tell = () => win?.webContents.send('show', id, text); win.webContents.isLoadingMainFrame() ? win.webContents.once('did-finish-load', tell) : tell() }
 // 탐색기의 "보내기 > 아테나에 맡기기"나 아이콘에 끌어다 놓아 넘어온 파일. 큰 창을 열어 지금 보는 일의 자료로 넣기만 하고 보내지는 않는다. 폴더는 받지 않는다.
 // 끊긴 네트워크 폴더의 파일이면 확인이 오래 걸릴 수 있어 창부터 열고, 파일로 확인된 것만 넣는다.
+const handed = argv => app.isPackaged ? argv.slice(1).filter(a => !a.startsWith('-') && path.isAbsolute(a)) : []
 async function take(argv) {
   open()
-  const paths = app.isPackaged ? argv.slice(1).filter(a => !a.startsWith('-') && path.isAbsolute(a)) : []
+  const paths = handed(argv)
   const files = (await Promise.all(paths.map(f => fs.promises.stat(f).then(s => s.isFile() && f, () => false)))).filter(Boolean)
   if (!files.length || !win) return
   files.forEach(f => picked.add(f))
@@ -521,6 +551,7 @@ function sureQuit() {
   const detail = pendingSends > 0 ? '지금 끝내면 그 일은 멈추고, 자료를 살피는 중인 말은 보내지 않습니다.' : '지금 끝내면 그 일은 멈춥니다.'
   return dialog.showMessageBoxSync({type: 'question', message: '아직 하고 있는 일이 있습니다.', detail, buttons: ['계속 하기', '멈추고 끝내기'], cancelId: 0, noLink: true}) === 1
 }
+const reopen = () => leaving ? comeBack() : open()
 function quit() { if (sureQuit()) app.quit() }
 
 // 로그인할 때 창 없이 켠다. 윈도의 시작 앱 목록에 이 이름으로 보인다.
@@ -530,8 +561,8 @@ function settle() {
   const store = process.windowsStore; if (!store) app.setAppUserModelId('kr.schoolagent.athena')
   const asked = path.join(app.getPath('userData'), '로그인할 때 켜기')
   if (app.isPackaged && !store && !fs.existsSync(asked)) { app.setLoginItemSettings({...login, openAtLogin: true}); fs.writeFileSync(asked, '') } // 처음 한 번만 켠다. 교사가 끄면 다시 켜지 않는다
-  tray = new Tray(path.join(__dirname, 'tray.png')); tray.setToolTip('아테나'); tray.on('click', open)
-  const menu = () => Menu.buildFromTemplate([...desk.lines(), {label: '열기', click: open},
+  tray = new Tray(path.join(__dirname, 'tray.png')); tray.setToolTip('아테나'); tray.on('click', reopen)
+  const menu = () => Menu.buildFromTemplate([...desk.lines(), {label: '열기', click: reopen},
     ...(store ? [{label: '로그인할 때 켜기 설정', click: () => shell.openExternal('ms-settings:startupapps')}] : app.isPackaged ? [{label: '로그인할 때 켜기', type: 'checkbox', checked: app.getLoginItemSettings(login).launchItems.some(i => i.name === login.name && i.enabled), click: item => app.setLoginItemSettings({...login, openAtLogin: item.checked})}] : []),
     {type: 'separator'}, {label: '끝내기', click: quit}])
   tray.on('right-click', () => tray.popUpContextMenu(menu()))
@@ -549,13 +580,22 @@ if (process.argv.includes('--quit') || process.argv.includes('--wipe')) app.when
 })
 else if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  app.on('second-instance', (_, argv) => argv.includes('--quit') ? quit() : argv.includes('--hidden') || take(argv).catch(console.error))
+  app.on('second-instance', (_, argv) => {
+    const off = argv.includes('--quit') || argv.includes('--wipe')
+    if (leaving) { if (off) back = false; else if (!argv.includes('--hidden')) comeBack(handed(argv)); return }
+    argv.includes('--quit') ? quit() : argv.includes('--hidden') || take(argv).catch(console.error)
+  })
+  app.on('will-quit', () => { if (back) app.relaunch({args: [...anew(), ...back]}) })
   app.whenReady().then(() => {
     if (!beta) clearBetaFiles(app.getPath('userData'))
     const options = {windowsStore: process.windowsStore}
     if (!app.isPackaged && process.env.SCHOOL_AGENT_HERMES) options.command = process.env.SCHOOL_AGENT_HERMES[0] === '[' ? JSON.parse(process.env.SCHOOL_AGENT_HERMES) : process.env.SCHOOL_AGENT_HERMES // [파이썬, "-X", "utf8", "-m", "hermes_cli.main"] 꼴로 적으면 묶어 넣은 것처럼 헤르메스에 AI 목록도 묻는다
     works = new Works(path.join(app.getPath('userData'), 'works'), options)
     works.confirming = () => desk.prefs.confirm === true // 편집 전 확인하기를 켰는지
+    // 대화로 앱의 설정을 바꾸는 통로(change.cjs)가 쓰는 화면 쪽 기능. 바뀌면 화면이 설정과 목록을 다시 읽는다
+    works.app = {prefs: () => desk.commands.prefs(), setPrefs: next => desk.commands.setPrefs(next), open: name => { if (!win) return false; win.webContents.send('pane', name); return true },
+      faces: {list: () => faces().list(works.hermes.roles()), name: (seat, name) => faces().name(seat, name), clear: seat => faces().clear(seat)}}
+    works.on('settings', () => win?.webContents.send('prefs'))
     works.on('change', work => win?.webContents.send('change', work))
     works.on('saying', (id, text) => win?.webContents.send('saying', id, text))
     works.on('sent', () => { if (win) works.prepare() }) // 이 일이 미리 열어 둔 대화를 썼으면, 끝나기 전에 또 맡길 수 있게 하나 더 연다
@@ -579,7 +619,7 @@ else {
     works.on('warn', (work, what) => {
       if (leaving || !win || desk.prefs.unwarned) return
       dialog.showMessageBox(win, {type: 'warning', title: '아테나', message: `${what}에서는 이름과 개인정보를 다 가리지 못합니다.`, buttons: ['확인'], checkboxLabel: '다시 보지 않기',
-        detail: what === '브라우저' ? 'AI가 웹 화면을 직접 읽습니다. 학생 정보가 보이는 화면은 열지 마세요. 새로 뜬 엣지 창에서 AI가 하는 일을 볼 수 있습니다.' : 'AI가 선생님이 넣은 사진의 원본으로 작업합니다. 사진 속 이름표나 얼굴은 가려지지 않습니다.'})
+        detail: what === '브라우저' ? 'AI가 웹 화면을 직접 읽습니다. 학생 정보가 보이는 화면은 열지 마세요. 새로 뜬 엣지 창에서 AI가 하는 일을 볼 수 있습니다.' : what === '그림' ? '이 PC에 있는 그림을 바탕으로 새 그림을 그리려고 그 그림을 그대로 OpenAI로 보냅니다. 그림 속 이름표나 얼굴은 가려지지 않습니다.' : 'AI가 선생님이 넣은 사진의 원본으로 작업합니다. 사진 속 이름표나 얼굴은 가려지지 않습니다.'})
         .then(({checkboxChecked}) => { if (checkboxChecked) desk.commands.setPrefs({unwarned: true}) }).catch(console.error)
     })
     // 보호를 끈 일이 명령을 해도 되는지 묻고 기다린다. 명령에는 파일 이름이 들 수 있어 알림에 적지 않는다.
@@ -599,7 +639,7 @@ else {
       fs.mkdirSync(folder, {recursive: true}); fs.writeFileSync(file, text); picked.add(file); win?.webContents.send('files', [file], say)
     }, setuk: async () => (await dialog.showOpenDialog(win, {title: '점검할 세특 고르기', properties: ['openFile'], filters: [{name: '엑셀, 한글', extensions: ['xlsx', 'xls', 'csv', 'hwpx', 'hwp']}]})).filePaths[0]})
     settle()
-    desk.start({works, picked, open, login, tray})
+    desk.start({works, picked, open: reopen, login, tray})
     try { beta?.start({works, home: app.getPath('userData'), version: app.getVersion(), prefs: () => desk.prefs}) } catch (error) { console.error(error) }
     works.clock() // 숨은 채 켜져도 예약한 일이 있으면 엔진을 켠다
     if (process.argv.includes('--hidden')) warm(); else take(process.argv).catch(console.error)
@@ -611,6 +651,10 @@ else {
     event.preventDefault()
     if (leaving) return
     leaving = works.closing = true; desk.flush() // 도구를 닫는 사이 일이 끝나도 다음 대화를 열지 않게 바로 알린다
-    tool.close().then(() => Promise.race([works.stopAll(), new Promise(r => setTimeout(r, 20000))]).then(() => Promise.race([works.closeLines(), new Promise(r => setTimeout(r, 3000))]))).finally(() => { works.hermes.leave(works.command); leaving = 'done'; app.quit() })
+    tool.close().then(() => Promise.race([works.stopAll(), new Promise(r => setTimeout(r, 20000))]).then(() => Promise.race([works.closeLines(), new Promise(r => setTimeout(r, 3000))]))).finally(async () => {
+      // 다시 켤 것이면 엔진이 꺼지기를 기다린다. 늦게 듣는 끄기가 새로 켠 엔진을 끄지 않게 한다.
+      if (back) await works.hermes.stop(works.command); else works.hermes.leave(works.command)
+      leaving = 'done'; app.quit()
+    })
   })
 }

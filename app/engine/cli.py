@@ -46,7 +46,10 @@ def answer(ask: dict) -> dict:
     elif ask["do"] == "setuk":
         import setuk
         data = Path(ask["path"]).read_bytes()
-        out = {"setuk": setuk.check(data)} if "target" not in ask else setuk.save(data, ask["spots"], ask["target"]) or {}
+        if "form" in ask:  # 나이스에서 받은 양식에 채운다. target이 없으면 무엇이 바뀔지만 본다
+            out = setuk.fill(data, ask["spots"], Path(ask["form"]).read_bytes(), ask.get("target", ""), ask.get("mark", ""))
+        else:
+            out = {"setuk": setuk.check(data)} if "target" not in ask else setuk.save(data, ask["spots"], ask["target"]) or {}
     elif ask["do"] == "text":  # AI 폴더에 놓인 가린 사본을 AI가 file_read로 읽을 때와 같은 글로
         import office
         file = Path(ask["path"])
@@ -61,6 +64,9 @@ def answer(ask: dict) -> dict:
     elif ask["do"] == "roster_fill":
         import roster
         out = roster.fill(ask["path"], ask["target"], ask["roster"], ask.get("listId", ""))
+    elif ask["do"] == "charges":  # 업무분장표의 자리와 업무. 이 PC에서만 읽는다
+        import roster
+        out = roster.charges(ask["path"])
     elif ask["do"] == "local":
         import local
         try:

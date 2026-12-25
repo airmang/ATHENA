@@ -23,7 +23,7 @@ const PROTOCOL = '2026-01-26'
 // 도구가 부를 수 있는 것. AI의 도구 목록에는 들어가지 않는다(visibility: app).
 const ROWS = {name: 'athena_rows', title: '연결한 자료 읽기', description: '이 도구에 연결한 엑셀, csv 자료의 줄을 실제 값으로 준다. k는 연결한 차례(0부터).',
   inputSchema: {type: 'object', properties: {k: {type: 'integer', minimum: 0, maximum: 7}}, required: ['k'], additionalProperties: false}, _meta: {ui: {visibility: ['app']}}}
-// 앱이 갖고 온 업무 견본만 부를 수 있는 것. AI가 짠 도구에는 주지 않는다: 명단 전체가 도구로 넘어가거나, 도구가 제 마음대로 새 일의 글을 적지 못하게.
+// 앱이 갖고 온 업무 견본(school.cjs SAMPLES)만 부를 수 있는 것. AI가 짠 도구에는 주지 않는다: 명단 전체가 도구로 넘어가거나, 도구가 제 마음대로 새 일의 글을 적지 못하게.
 // athena_roster: 이 PC에 넣어 둔 학생 명단. athena_hand: 견본에 적은 것을 새 일의 자료로 넣고 할 말을 적어 둔다. 보내는 것은 교사가 한다.
 // athena_setuk: 교사가 고르기 창에서 고른 세특 표(made면 그 이름의 자료를 맡긴 일에서 아테나가 만든 점검 결과)를 PC에서 읽고 점검해 준다. 어느 파일인지는 도구가 정하지 못한다.
 const SAMPLE = {athena_roster: () => ({lists: works.school.roster().lists.map(({name, group, people}) => ({name, group, people: people.map(({name, no, number}) => ({name, no, number}))}))}),
@@ -227,7 +227,7 @@ async function answer(page, mine, m) {
   }
 }
 
-// ask: 기본 도구가 앱에 부탁하는 것(main.cjs). hand({name, text, say})는 새 일의 자료로 넣고, setuk()은 고르기 창에서 고른 파일의 길을 준다
+// ask: 업무 견본이 앱에 부탁하는 것(main.cjs). hand({name, text, say})는 새 일의 자료로 넣고, setuk()은 고르기 창에서 고른 파일의 길을 준다
 function start(all, ask) {
   works = all; ask_ = ask
   // 부른 창이 지금 띄운 도구일 때만 답한다. 자료는 그 도구에 연결된 것만 준다.

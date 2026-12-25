@@ -120,7 +120,7 @@ button { white-space: nowrap; } button:hover:enabled { background: var(--hover);
 #seats { display: flex; gap: 16px; min-width: 0; overflow: hidden; } #top .crew { flex: 0 1 auto; } #seats > span { display: flex; align-items: center; gap: 8px; color: var(--soft); font-size: 14px; white-space: nowrap; } #seats i { display: grid; place-items: center; width: 32px; height: 32px; overflow: hidden; background: var(--deep); color: var(--on-brand); font-style: normal; font-weight: 600; }
 /* 원격 데스크톱이나 '애니메이션 효과'를 끈 PC에서도 교사가 고른 움직이는 그림(.moves)은 재생한다. 앱이 덧붙인 움직임만 멈춘다 */
 @media (prefers-reduced-motion: reduce) { .face.on::after, .look.still, .face.tilt .look:not(.moves) { animation: none !important; } .face.tilt .look.moves { animation: play var(--t) steps(var(--n), jump-none) infinite; } }
-#looks .list > div { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 4px 16px; padding-block: 12px; } #looks .list .frame { grid-row: 1 / 3; width: 64px; height: 64px; background: var(--deep); } #looks h3 + p { max-width: 560px; } #looks .list label { display: flex; align-items: center; gap: 12px; color: var(--soft); font-size: 14px; } #looks .list input { width: 12em; min-height: 36px; padding: 0 12px; border: 1px solid var(--soft); border-radius: 4px; background: var(--sheet); color: var(--ink); font: inherit; } #looks .list .row { display: flex; min-height: 0; padding: 0; border: 0; } #looks .list .row button { display: inline; width: auto; min-height: 0; padding: 0; border: 0; color: var(--green); text-decoration: underline; text-underline-offset: .3em; }
+#looks .list > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 4px 16px; padding-block: 12px; } #looks .list .frame { grid-row: 1 / 3; width: 96px; height: 96px; background: var(--deep); } #looks h3 + p { max-width: 560px; } #looks .list label { display: flex; align-items: center; gap: 12px; color: var(--soft); font-size: 14px; } #looks .list input { width: 12em; min-width: 0; min-height: 36px; padding: 0 12px; border: 1px solid var(--soft); border-radius: 4px; background: var(--sheet); color: var(--ink); font: inherit; } #looks .list .row { display: flex; min-height: 0; padding: 0; border: 0; } #looks .list .row button { display: inline; width: auto; min-height: 0; padding: 0; border: 0; color: var(--green); text-decoration: underline; text-underline-offset: .3em; }
 #stop { font-size: 14px; }
 
 #work { position: relative; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1120px); justify-content: center; padding: 16px 40px 24px; min-width: 0; min-height: 0; }
@@ -358,7 +358,18 @@ dialog { width: min(760px, 90vw); max-height: 80vh; padding: 24px; border: 1px s
 [data-mode="dark"] :is(.face:hover:enabled, #looks .list .frame) { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); } /* 그림이 없는 자리가 흰 칸으로 보이지 않게 한다 */
 #top .face > svg { position: absolute; inset: 6px; width: 22px; height: 22px; color: var(--brand); } #top .face > .look:not([hidden]) ~ svg { display: none; } [data-mode="dark"] #top .face > svg { color: var(--surface); } /* 캐릭터 그림이 없으면 로고 */
 #top .face.on::after { border-radius: 9px; border-color: var(--beam); }
-#top #peek { min-height: 28px; font-size: 13px; color: var(--soft); }
+#seats i:not(:has(.look)), [data-mode="light"] #looks .list .frame:empty { background: var(--brand-soft); color: var(--brand); } /* 그림이 없는 담당 자리는 큰 검은 칸 대신 옅은 칸으로 둔다 */
+/* 고른 캐릭터가 있으면(.faced) 표정과 몸짓이 보일 만큼 크게 둔다. 없으면 위 줄과 이름 칸을 넓히지 않는다 */
+.faced #top .crew { grid-template-columns: 64px minmax(0, auto); column-gap: 12px; }
+.faced #top .face { width: 64px; height: 64px; }
+#seats:has(.look) i { width: 48px; height: 48px; }
+.faced:not(.result) .message > .look { width: 72px; height: 72px; }
+.faced:not(.result) .message:has(> .look) { min-height: 72px; }
+.faced:not(.result) :is(#messages, .past) > .message { --who: 88px; }
+.faced:not(.result) #messages > .ask { margin-left: 88px; }
+@media (max-width: 60rem) { .faced #top .crew { grid-template-columns: 48px minmax(0, auto); } .faced #top .face { width: 48px; height: 48px; } #seats:has(.look) i { width: 32px; height: 32px; } } /* 좁은 창에서는 지금 하는 일의 글이 먼저다 */
+#top #seats { flex-shrink: 1000; } /* 자리가 모자라면 담당부터 줄어 지금 하는 일의 글이 남는다 */
+#top #peek { align-items: center; min-height: 28px; font-size: 13px; color: var(--soft); }
 #top #peek:hover:enabled { background: none; color: var(--ink); }
 #top #stop { min-height: 30px; padding: 0 10px; font-size: 12.5px; border-color: var(--line); color: var(--ink); }
 #top #stop:hover:enabled { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
@@ -710,6 +721,7 @@ body.setuk-open :is(#pages, #media, #draftbox, #empty, #sides, #hold) { display:
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: start; /* 업무분장을 펴고 접어도 위치가 움직이지 않게 위에서부터 놓는다 */
   overflow: auto;
   padding: 24px 32px 40px;
 }
@@ -757,6 +769,19 @@ body.setuk-open :is(#pages, #media, #draftbox, #empty, #sides, #hold) { display:
   font-size: 13px;
   font-weight: 500;
 }
+#duties .charge { margin-bottom: 24px; }
+#duties .charge > header { display: flex; align-items: baseline; justify-content: space-between; padding: 0 0 8px; border-bottom: 1px solid var(--hairline); }
+#duties .charge h2 { margin: 0; font-size: 15px; }
+#duties .charge > p { max-height: 220px; margin: 10px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#duties .charge form { margin-top: 10px; }
+#duties .charge form input { margin: 10px 0 8px; }
+#duties .charge .rows { max-height: 280px; margin-bottom: 10px; overflow: auto; border: 1px solid var(--hairline); border-radius: 8px; }
+#duties .charge .rows button { display: block; width: 100%; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; text-align: left; }
+#duties .charge .rows button[hidden] { display: none; }
+#duties .charge .rows button:hover:enabled { background: var(--hover); }
+#duties .charge .rows small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#duties .charge .table { margin-bottom: 8px; }
+#duties .charge textarea { min-height: 120px; margin: 0 0 8px; padding: 10px 12px; border-radius: 8px; resize: vertical; }
 #duties > header { display: none; }
 #duties .list div {
   padding: 10px 8px;
@@ -786,4 +811,5 @@ dialog:not(.room):not(.own) { border-radius: 14px; border-color: var(--hairline)
 #privacy label .off { color: var(--red); }
 .check mark.unsure { background: var(--beam-soft); color: var(--ink); padding: 1px 4px; border-radius: 4px; }
 .check ul.unsure { background: var(--beam-soft); border-color: var(--beam); border-radius: 10px; }
+.diff { display: grid; gap: 4px; max-height: 240px; margin-top: 12px; padding: 12px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); font-size: 14px; line-height: 1.6; } .diff > * { padding-left: 1.2em; text-indent: -1.2em; white-space: pre-wrap; overflow-wrap: anywhere; } .diff del { color: var(--soft); } .diff ins { color: var(--ink); font-weight: 500; text-decoration: none; } .diff ins:not(:last-child) { margin-bottom: 8px; } .diff > ::before { content: '−'; display: inline-block; width: 1.2em; text-indent: 0; } .diff ins::before { content: '+'; color: var(--beam); font-weight: 600; } .result .ask.change::before { display: none; } .result .ask.change { padding-left: 16px; }
 .ask pre { max-height: 200px; margin: 8px 0; padding: 12px; overflow: auto; border: 1px solid var(--line); background: var(--sheet); font: 14px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

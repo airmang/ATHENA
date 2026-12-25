@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('agent', {
   onChange: listener => { ipcRenderer.on('change', (_, work) => listener(work)) },
   onSaying: listener => { ipcRenderer.on('saying', (_, id, text) => listener(id, text)) }, // AI가 답을 쓰는 동안 여기까지 쓴 글
   onPrefs: listener => { ipcRenderer.on('prefs', () => listener()) },
+  onPane: listener => { ipcRenderer.on('pane', (_, name) => listener(name)) }, // AI가 말을 듣고 여는 화면의 이름
   onFiles: listener => { ipcRenderer.on('files', (_, list, say) => listener(list, say)) },
   onShow: listener => { ipcRenderer.on('show', (_, id, text) => listener(id, text)) },
   onNotice: listener => { ipcRenderer.on('notice', (_, text) => listener(text)) } // 화면 도구에 적은 것을 저장하지 못했을 때

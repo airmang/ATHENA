@@ -48,3 +48,11 @@ test('머리글보다 많은 칸도 버리지 않는다', () => {
 test('쓰는 중이라 덜 온 글도 그린다', () => {
   for (const text of ['', '**굵', '| 이름 |', '| 이름 |\n|--', '```기안문\n1. 관련', '[출처](https://a.go', '- ', '1.']) assert.doesNotThrow(() => rich(text), text)
 })
+test('부호로 적은 글자를 풀어서 생긴 주소는 누를 수 없고, 적힌 그대로인 주소는 누를 수 있다', () => {
+  for (const text of ['https&#58;//e.com/가온', '&#104;ttps://e.com/가온', 'https://a.kr &#104;ttps://e.com/가온']) assert.doesNotMatch(show(text), /<a https:\/\/e\.com/, text)
+  assert.match(show('참고 &amp; https://a.kr/x?b=1&c=2'), /<a https:\/\/a\.kr\/x\?b=1&c=2>/)
+})
+test('머리글보다 많은 칸에 적힌 주소도 누를 수 있고, 특별한 줄 바꿈 뒤의 이름은 주소에 붙지 않는다', () => {
+  assert.match(show('| 이름 | 출처 |\n|---|---|\n| 가온 | 학교알리미 | https://a.go.kr |'), /<a https:\/\/a\.go\.kr\/>/)
+  assert.doesNotMatch(show('[보기](https://e.com/\u2028 가온)\n끝'), /<a [^>]*(가온|%EA%B0%80)/)
+})

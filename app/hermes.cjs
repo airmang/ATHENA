@@ -295,11 +295,15 @@ class Hermes {
   async safeSoul(text) {
     return (await this.guard.scan([text])).clean && !this.hidden().some(word => text.includes(word))
   }
-  async saveSoul(text) {
-    text = String(text ?? '').replace(/\r\n?/g, '\n')
+  // 저장할 수 있는 글인지 본다. AI가 말로 바꾸려 할 때(change.cjs)도 묻기 전에 본다.
+  async fitSoul(text) {
     if (!text.trim()) throw new WorkError('비워 둘 수 없습니다. 처음 글로 돌리려면 "처음대로"를 눌러 주세요.')
     if (text.length > 20000) throw new WorkError('너무 깁니다. 2만 자 안으로 줄여 주세요.') // 일마다 통째로 가는 글이다
     if (!await this.safeSoul(text)) throw new WorkError('이름이나 번호로 보이는 말 또는 가리기로 한 말이 있어 저장하지 않았습니다. 해당 부분을 지우고 다시 저장해 주세요.')
+  }
+  async saveSoul(text) {
+    text = String(text ?? '').replace(/\r\n?/g, '\n')
+    await this.fitSoul(text)
     fs.mkdirSync(this.home(), {recursive: true})
     // 고친 뒤에는 앱이 넣은 글의 지문을 지운다. 남겨 두면 옛 기본 글과 같게 고쳐 저장한 글을 새 판으로 바꿔 버린다
     if (text !== fs.readFileSync(SOUL, 'utf8')) fs.rmSync(this.home('school-agent', 'soul.sha256'), {force: true})

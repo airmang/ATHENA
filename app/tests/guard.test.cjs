@@ -192,6 +192,19 @@ test('가리개를 끈 동안 마지막 명단을 지워도 다음 일에 옛 �
   assert.equal((await guard.mask('둘째', ask)).texts.text, 'Aylin')
 })
 
+test('보호를 켠 일이 이 PC의 그림을 바탕으로 새 그림을 그리면 보내기 전에 한 번 경고한다', async t => {
+  const works = setup(t), warned = []
+  works.on('warn', (_, what) => warned.push(what))
+  works.ask = async (work, _, options) => {
+    options.onSend()
+    for (const picture of [false, true, true]) await works.hub.answer({do: 'mask', marked: true, texts: ['운동회'], picture}, work.id)
+    return '끝'
+  }
+  const {work, done} = works.start('확인')
+  await done
+  assert.equal(work.state, 'done', work.messages.at(-1).text)
+  assert.deepEqual(warned, ['그림'])
+})
 test('도구에서 뒤늦게 안 값이 이미 나갔어도 하던 일은 마치고, 다음 말에서 대화를 새로 연다', async t => {
   const works = setup(t), phone = '010-0000-0027', sessions = []
   let answer
@@ -790,6 +803,28 @@ test('명단을 배우지 못했으면 가리지 않고, 명단이 온전해지�
   await assert.rejects(ask()); await assert.rejects(ask())
   fs.writeFileSync(file, good)
   for (let n = 0; n < 2; n++) { const out = await ask().catch(() => null); if (n) assert.doesNotMatch(out.texts.text, /별빛반/) }
+})
+
+test('끝내는 중에 다시 켜면 다 끝난 뒤 한 번 새로 켜고, 설치가 끝내기를 기다리면 켜지 않는다', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'main.cjs'), 'utf8'), file = path.resolve('자료 1.hwpx')
+  const leave = async (...launches) => {
+    const on = {}, did = []; let closed, end; const ended = new Promise(resolve => { end = resolve })
+    const app = {isPackaged: true, getPath: () => __dirname, requestSingleInstanceLock: () => true, whenReady: () => new Promise(() => {}),
+      on(name, does) { on[name] = does }, relaunch: ({args}) => did.push(['켜기', ...args]), quit() { on['before-quit']({preventDefault() { did.push('막음') }}); on['will-quit']?.(); end() }}
+    const electron = {app, ipcMain: {handle() {}, on() {}}, Notification: class { show() { did.push('알림') } }, BrowserWindow: class { constructor() { did.push('창') } }}
+    const modules = {electron, 'node:path': path, 'node:fs': {readFileSync: () => '{}'}, 'node:url': require('node:url'), './desk.cjs': {flush() {}, overlay: () => ({})}, './tool.cjs': {close: () => new Promise(resolve => { closed = resolve })}}
+    new Function('require', 'process', 'module', '__dirname', 'console', 'setTimeout', source + `
+      works = {running: new Set(), stopAll: async () => {}, closeLines: async () => {}, hermes: {cancel() {}, leave: () => did.push('엔진 끄기 맡김'), stop: async () => did.push('엔진 꺼짐')}}`.replaceAll('did.', 'module.did.'))(
+      name => modules[name] || {}, {versions: {electron: true}, argv: ['아테나.exe'], env: {}}, {did}, __dirname, {...console}, () => {})
+    on['before-quit']({preventDefault() {}})
+    for (const argv of launches) on['second-instance']({}, ['아테나.exe', '--allow-file-access-from-files', ...argv])
+    closed(); await ended
+    return did
+  }
+  assert.deepEqual(await leave(), ['엔진 끄기 맡김'])
+  assert.deepEqual(await leave([], [file]), ['알림', '엔진 꺼짐', ['켜기', file]])
+  assert.deepEqual(await leave(['--hidden']), ['엔진 끄기 맡김'])
+  assert.deepEqual(await leave([], ['--quit'], []), ['알림', '엔진 끄기 맡김'])
 })
 
 test('보내기 대기 중에는 창 닫기와 끝내기를 확인하고, 거두거나 닫으면 다시 묻지 않는다', () => {

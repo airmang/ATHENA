@@ -39,6 +39,16 @@ def _pack(parts: dict[str, bytes]) -> bytes:
     return out.getvalue()
 
 
+def bare(data: bytes) -> bytes:
+    """칸에 적힌 그대로 읽을 사본. openpyxl은 합친 칸에 덮인 값을 버리고, 링크가 걸린 빈 칸에는 주소를 값으로 넣으므로 둘 다 뺀다."""
+    parts, freed = _parts(data), {}
+    for name in parts:
+        if name.startswith("xl/worksheets/"):
+            cells, end, rest = parts[name].rpartition(b"sheetData>")  # 둘 다 칸 뒤에 적힌다
+            freed[name] = cells + end + re.sub(rb"<((?:\w+:)?(?:mergeCells|hyperlinks))\b[^>]*>.*?</\1\s*>", b"", rest, flags=re.S)
+    return _pack(parts | freed) if any(freed[name] != parts[name] for name in freed) else data
+
+
 def _xml(part: bytes):
     return etree.fromstring(part, etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True))
 
@@ -328,8 +338,8 @@ def reword(data: bytes, change) -> bytes:
         if not re.match(r"(?:xl/(?:sharedStrings|comments|worksheets|drawings|diagrams|charts)|ppt/(?!theme|slides/|notesSlides/))[^.]*\.xml$", name):
             continue
         root, touched = _xml(part), False
-        for group in root.iter(MAIN + "si", MAIN + "is", MAIN + "text", DRAW + "p"):
-            pieces = [t for t in group.iter(MAIN + "t", DRAW + "t") if etree.QName(t.getparent()).localname != "rPh"]
+        for group, above in ((g, a) for g in root.iter(MAIN + "si", MAIN + "is", MAIN + "text", DRAW + "p") for a in (False, True)):  # 본문과 윗주는 따로 잇는다
+            pieces = [t for t in group.iter(MAIN + "t", DRAW + "t") if (t.getparent().tag == MAIN + "rPh") == above]
             text, new = "".join(t.text or "" for t in pieces), change("".join(t.text or "" for t in pieces))
             if new == text:
                 continue
@@ -344,11 +354,12 @@ def reword(data: bytes, change) -> bytes:
 
 
 CODES = re.compile(r'(&(?:"[^"]*"|K(?:[0-9A-F]{6}|\d\d[+-]\d{3})|\d{1,3}(?!\d*-)|[A-Za-z]))')  # 인쇄용 머리글에 글과 섞여 있는 글꼴, 크기, 자리 표시
-SETTINGS = re.compile(r"docProps/|\[Content_Types\]|(?:.*/)?(?:sharedStrings|styles|tableStyles|theme/[^/]+)\.xml$", re.I)
+SETTINGS = re.compile(r"docProps/|\[Content_Types\]|(?:.*/)?(?:styles|tableStyles|theme/[^/]+)\.xml$", re.I)
+WORDS = re.compile(rb"<(?:\w+:)?(is|f|v)(?:\s[^>]*)?(?<!/)>(?!-?[\d.]+(?:E[-+]?\d+)?</).*?</(?:\w+:)?\1>", re.S)  # 칸에 바로 적은 글, 수식과 그 결과. 수는 뺀다
 
 
 def drawn(data: bytes) -> list[str]:
-    """엑셀의 칸과 파워포인트의 본문 말고 글이 적힐 수 있는 곳 전부: 도형, 차트, 인쇄용 머리글, 메모, 고르기 목록, 그림 설명, 저장된 다른 파일의 값.
+    """openpyxl과 파워포인트의 본문으로 읽히지 않는 글까지 전부: 합친 칸 밑에 남은 옛 글, 도형, 차트, 인쇄용 머리글, 메모, 고르기 목록, 그림 설명, 저장된 다른 파일의 값.
     자리를 하나씩 적어 두면 빠진 자리의 글을 살피지 않은 채 내보내므로, 글이 없는 설정만 빼고 모두 읽는다."""
     found = []
     for name, part in _parts(data).items():
@@ -357,8 +368,9 @@ def drawn(data: bytes) -> list[str]:
         if name.lower().endswith(".vml"):
             found += [unescape(re.sub(r"<[^>]*>", "", text)) for text in re.findall(r"<v:textbox.*?</v:textbox>", part.decode("utf-8", "replace"), re.S)]
             continue
-        if name.startswith("xl/worksheets/"):  # 칸은 따로 읽는다
-            part = re.sub(rb"<((?:\w+:)?sheetData)\b[^>]*>.*</\1>", b"", part, flags=re.S)
+        if name.startswith("xl/worksheets/"):  # 칸은 따로 읽는다. 합친 칸이 있으면 그 밑에 남은 옛 글은 거기서 빠지므로 여기서도 읽는다
+            merged = b"mergeCell" in part
+            part = re.sub(rb"<((?:\w+:)?sheetData)\b[^>]*>.*</\1>", lambda m: b"".join(w[0] for w in WORDS.finditer(m[0])) if merged else b"", part, flags=re.S)
         try:
             root = _xml(part)
         except etree.XMLSyntaxError:  # 다른 프로그램이 넣어 둔 조각. 문서를 여는 데는 지장이 없다
@@ -369,8 +381,11 @@ def drawn(data: bytes) -> list[str]:
                 hint.getparent().remove(hint)
         for node in root.iter(etree.Element):
             kind = etree.QName(node).localname
-            if node.tag == DRAW + "p" or node.tag in (MAIN + "text", MAIN + "si"):
-                found.append("".join(t.text or "" for t in node.iter(DRAW + "t", MAIN + "t")))
+            if node.tag == DRAW + "p" or node.tag in (MAIN + "text", MAIN + "si", MAIN + "is"):
+                pieces = [(t.getparent().tag == MAIN + "rPh", t.text or "") for t in node.iter(DRAW + "t", MAIN + "t")]
+                found += ["".join(text for above, text in pieces if above == which) for which in (False, True)]  # 윗주를 본문에 이으면 전화번호나 이름이 다른 글이 된다
+            elif node.tag == MAIN + "f":  # 칸에서 읽은 수식과 같은 꼴이라야 두 번 읽지 않는다
+                found.append("=" + (node.text or ""))
             elif kind.endswith(("Header", "Footer")):
                 found += CODES.split(node.text or "")[::2]
             elif kind == "v" or kind != "t" and re.search("[^\\W\\d_]", node.text or ""):
@@ -380,6 +395,7 @@ def drawn(data: bytes) -> list[str]:
                     found.append("작성자: " + value)
                 elif key == "name" and kind == "section":  # 발표 자료의 구역
                     found.append(value)
-                elif key not in ("name", "typeface", "formatCode") and re.search(r"[가-힣@]|\d-\d{3,4}-\d{4}(?![\w-])", value):
+                # 웹 주소가 아닌 링크(tel:01012345678, callto:…)의 번호도 본다. 웹 주소는 AI가 바꿔 돌려줄 수 있어 되돌리지 않으므로, 번호를 가리면 링크가 끊긴다
+                elif key not in ("name", "typeface", "formatCode") and kind != "rFont" and re.search(r"[가-힣@]|\d-\d{3,4}-\d{4}(?![\w-])|(?i:^\s*[a-z]{3,}:(?!//).*\d{4})", value):
                     found.append(value)
     return [text for text in dict.fromkeys(found) if text.strip()]

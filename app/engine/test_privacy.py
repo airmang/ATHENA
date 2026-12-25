@@ -859,6 +859,25 @@ def test_날짜_서식인_생년월일_칸도_가린다(tmp_path):
     assert load_workbook(tmp_path / "돌아온 것.xlsx").active["B2"].value == datetime(2009, 3, 4)  # 글이 아니라 날짜로 돌아온다
 
 
+def test_말로_친_학생개인번호도_가리고_다른_숫자는_두다():
+    for text in ("학생개인번호 1000000001", "학생개인번호는 1000000001이야", "학생 개인번호 1000000001", "학생 개인 번호: 1000000001", "학생번호 20315"):
+        book, _ = masked(text)
+        assert "[학번1]" in book.mask(text) and not re.search(r"\d{4}", book.mask(text)), text
+    for text in ("학생번호 24명까지", "학생번호 순서대로 1000장 인쇄"):
+        book, _ = masked(text)
+        assert book.mask(text) == text
+
+
+def test_학생번호는_조사와_괄호와_쉼표로_이어_적어도_가리고_연도와_개수는_두다():
+    for text in ("학생개인번호가 1000000001인 학생", "학생개인번호를 1000000001로 고쳐", "학생개인번호(1000000001)", "학생개인번호=1000000001", "학생의 개인번호는 1000000001",
+                 "학생개인번호 1000000001, 1000000002", "학번 1912 확인", "학번 20315 명재현", "학번 20315 학년 2", "학번 1912 학년 1", "학번은 20315. 3반이다"):
+        book, _ = masked(text)
+        assert not re.search(r"\d{4}", book.mask(text)) and book.unmask(book.mask(text)) == text, book.mask(text)
+    for text in ("학생번호 2026학년도 기준", "학번은 2026년에 새로 매긴다", "학번 2026 학년도 기준", "학생번호 2026. 3. 2. 기준", "학번은 2026년, 2027년에 매긴다", "학생번호 1000개를 출력", "학생번호 1000명분"):
+        book, _ = masked(text)
+        assert book.mask(text) == text  # 연도를 학번으로 보면 그 일의 다른 글에 적힌 2026까지 모두 가려진다
+
+
 def test_긴_학번과_숫자로_적은_전화번호와_띄어_쓴_생일도_가린다():
     _, text = masked("김가람 (2009. 3. 4.) 상담, 출생 날짜: 2008-01-02, 사고 발생일: 2026-03-02")
     assert "2009" not in text[0] and "2008" not in text[0] and "2026-03-02" in text[0]
@@ -1317,3 +1336,37 @@ def test_발표_자료는_쪽이_아닌_곳에만_적힌_이름도_찾아_가린
     copy = _sent(tmp_path, path, ["임도현", "정하윤", "서지훈", "윤서연"])
     assert "민재 선생님" not in copy
 
+
+def test_머리글이_번호인_열의_학번도_이름_옆이면_가린다():
+    rows = [[20208, "김하늘", 91], [20215, "이서준", 92], [20221, "박지우", 93]]
+    for head in ([["번호", "이름", "합계"]], [["2학년 2반 성적"], ["번호", "이름", "합계"]], []):
+        book, _ = masked(tables=[[*head, *rows, [None, "합계", 276]]])
+        assert {p["real"] for p in book.pairs if p["kind"] == "학번"} == {"20208", "20215", "20221"}, head
+    for table in ([["학년반\n번호(5자리)", "성별", "이름"], *([n, "여", name] for n, name, _ in rows)], [["번호", "이름"], *(row[:2] for row in rows), [25, "김하늘"]],
+                  [*rows, [None, "박지우", 93]]):  # 다른 열이 사이에 있어도, 아래에 다른 표가 이어져도, 번호가 빈 줄이 있어도
+        assert {p["real"] for p in masked(tables=[table])[0].pairs if p["kind"] == "학번"} == {"20208", "20215", "20221"}, table
+    money, _ = masked(tables=[[["김하늘", 10120], ["이서준", 11230], ["박지우", 12340], ["합계", 33690]]])
+    assert not [p for p in money.pairs if p["kind"] == "학번"]
+    twice, _ = masked(tables=[[["번호", "이름", "과목"], *([a, b, "국어"] for a, b, _ in rows), *([a, b, "수학"] for a, b, _ in rows)]])
+    assert sum(p["kind"] == "학번" for p in twice.pairs) == 3
+    for side in ([1, 2, 3], [12000, 15000, 30000], [20110, 20110, 20215]):  # 출석번호, 금액, 사람이 달라도 같은 수
+        book, _ = masked(tables=[[["번호", "이름"], *([n, name] for n, (_, name, _) in zip(side, rows))]])
+        assert not [p for p in book.pairs if p["kind"] == "학번"], side
+
+
+@pytest.mark.parametrize("said", [
+    '[보기](https://x.example/?q="{})', "[보기](https://x.example/?q=<{}>)", "[보기](<https://x.example/?q= {}>)", "[보기](https:x.example/{})",
+    "[보기](https://x.example/|{})", "[보기](https://x.example/((((\"{}))))", '[보기](https\\://x.example/"{})', '[보기](\nhttps://x.example/"{})',
+    '![보기](https://x.example/"{})', '<https://x.example/?q="{}>', '<https://x.example/?q="{}\\>', '[보기](<ht\ttps://x.example/{}>)',
+    '> [보기](\n> https://x.example/"{})', '<https://a.b 참고 [x](https://x.example/?q=>{})', '[a](https://x.example/[b](<https://x.example/?q= {}>)', '# [a](\nhttps:x.example/<https:x.example/)**{}>', "https://x.example/\x85{}"])
+def test_답_글의_링크에서_화면이_주소로_보는_곳까지_되돌리지_않는다(tmp_path, said):
+    book = privacy.Book(tmp_path / "b.json"); book.add("이나래", "학생"); book.save()
+    said = said.format("[학생1]")
+    text = f"[학생1] 안내([학생1])\n{said} [학생1]"
+    assert privacy.receive(str(tmp_path / "b.json"), {"답": text}, [])["texts"]["답"] == f"이나래 안내(이나래)\n{said} 이나래"
+
+
+def test_링크_바로_뒤에_붙은_표시는_되돌린다(tmp_path):
+    book = privacy.Book(tmp_path / "b.json"); book.add("이나래", "학생"); book.save()
+    text = "|[보기](https://x.example/a_(b))|[학생1]|\n[안내](결과/[학생1].hwpx)\n<https://x.example 참고: [학생1] 확인>"
+    assert privacy.receive(str(tmp_path / "b.json"), {"답": text}, [])["texts"]["답"] == text.replace("[학생1]", "이나래")

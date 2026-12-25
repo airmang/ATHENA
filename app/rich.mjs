@@ -25,7 +25,8 @@ const el = (tag, text, props = {}) => Object.assign(document.createElement(tag),
 // 주소는 눌러서 선생님의 브라우저로 연다. 긴 주소는 줄여 보이고 온전한 주소는 마우스를 올리면 나온다.
 const link = (url, label) => el('a', label, {href: url.href, title: url.href, target: '_blank', rel: 'noreferrer'})
 const short = text => { const bare = text.replace(/^https?:\/\//i, '').replace(/[?#].*$/, '').replace(/\/$/, ''); return bare.length > 48 ? bare.slice(0, 47) + '…' : bare }
-const links = text => text.split(/(https?:\/\/[^\s<>()"'`|/가-힣]+(?:\/[^\s<>()"'`|]*)?(?<![.,!?:;*]))/i).map((piece, k) => k % 2 && web(piece) ? link(web(piece), short(piece)) : piece)
+// 부호로 적은 글자(&#58;)를 풀어서 생긴 주소는 raw(풀기 전 글)에 없어 링크로 만들지 않는다. 실명은 풀기 전 글을 보고 채우므로 그 주소에는 이름이 들어 있을 수 있다(privacy.py의 LINKS).
+const links = (text, raw) => text.split(/(https?:\/\/[^\s<>()"'`|/가-힣]+(?:\/[^\s<>()"'`|]*)?(?<![.,!?:;*]))/i).map((piece, k) => k % 2 && raw.includes(piece) && web(piece) ? link(web(piece), short(piece)) : piece)
 // 이름에 주소가 적혀 있는데 가는 곳이 다르면 실제로 가는 곳을 보인다.
 const named = (url, label) => { const said = label.match(/[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?![\w.-])/i)?.[0].toLowerCase(); return !label.trim() || said && !`.${url.hostname}`.endsWith(`.${said.replace(/^www\./, '')}`) || /^https?:/i.test(label) ? short(url.href) : label }
 
@@ -36,7 +37,7 @@ const inline = tokens => (tokens || []).flatMap(token => {
   if (token.type === 'checkbox') return [token.checked ? '☑ ' : '☐ ']
   if (token.type === 'link' || token.type === 'image') { const url = web(token.href); return url ? [link(url, named(url, token.text))] : [token.raw] }
   if (token.type === 'escape') return [token.text]
-  return token.tokens ? inline(token.tokens) : links(token.type === 'text' ? token.text : token.raw)
+  return token.tokens ? inline(token.tokens) : links(token.type === 'text' ? token.text : token.raw, token.raw)
 })
 
 // paste: 코드 블록(기안문처럼 다른 곳에 붙여 넣을 글)을 그리는 법
@@ -60,7 +61,7 @@ function blocks(tokens, paste) {
       const row = (cells, tag) => { const tr = el('tr'); tr.append(...cells.map(cell => { const box = el(tag, '', {className: cell.align || ''}); box.append(...inline(cell.tokens)); return box })); return tr }
       const table = el('table'), box = el('div', '', {className: 'table'})
       // marked는 머리글보다 많은 칸을 버린다. AI가 칸을 더 적었으면 뒤에 붙여 보인다.
-      const lines = token.raw.trim().split('\n').slice(2).map(line => line.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/).slice(token.header.length).map(text => ({tokens: [{type: 'text', text: text.trim()}]})))
+      const lines = token.raw.trim().split('\n').slice(2).map(line => line.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/).slice(token.header.length).map(text => ({tokens: [{type: 'text', raw: text, text: text.trim()}]})))
       table.append(row(token.header, 'th'), ...token.rows.map((cells, n) => row([...cells, ...(lines[n] || [])], 'td'))); box.append(table)
       return [box]
     }
@@ -70,6 +71,7 @@ function blocks(tokens, paste) {
 // 붙여 넣을 글은 마크다운으로 읽기 전에 떼어 낸다. marked는 여는 줄만큼 들여쓰기를 지우고, 많이 들여 쓴 블록은 글로 읽는다. 닫는 줄이 없으면 아직 쓰는 중이다.
 const FENCE = /^[ \t]*(`{3,})[^\n`]*\n([^]*?)(?:(?:^|\n)[ \t]*\1`*[ \t]*$|(?![^]))/gm
 export const rich = (text, paste = code => el('pre', code)) => {
+  text = text.replace(/[\u2028\u2029]/g, '\n') // marked는 이 글자를 줄 바꿈으로 보고 뒤의 빈칸을 지워, 앞의 주소와 뒤의 이름을 한 주소로 잇는다
   const out = []; let at = 0
   for (const found of text.matchAll(FENCE)) { out.push(...blocks(marked.lexer(text.slice(at, found.index)), paste), paste(found[2])); at = found.index + found[0].length }
   return [...out, ...blocks(marked.lexer(text.slice(at)), paste)]

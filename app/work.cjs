@@ -8,6 +8,7 @@ const {EventEmitter} = require('node:events')
 const {Pipe, Line, MAIN_TOOLS, limits} = require('./line.cjs')
 const {Tools} = require('./tools.cjs')
 const {Hub} = require('./hub.cjs')
+const {ITEMS} = require('./change.cjs')
 const {Schedules} = require('./schedule.cjs')
 const {Hermes, GUARD} = require('./hermes.cjs')
 const {School, realDay} = require('./school.cjs')
@@ -34,7 +35,7 @@ const {browser, TAKEN} = require('./browser.cjs')
 const {Guard, masked, tally, placeholder, given: givenName} = require('./guard.cjs')
 const PICTURES = '그림' // 교사가 넣은 사진과 그림의 원본. 일의 폴더에만 두고 AI에게는 이름표(사진1.jpg)만 알린다. 문서 도구(school.py)가 이름표를 보고 넣는다.
 // 앱 자료 폴더에서 일(works) 말고 앱이 만든 것. 새로 만들면 여기에 더한다.
-const OURS = ['가리개', 'AI.json', '프로젝트.json', '사본 폴더.json', '학교 양식', '시간표.json', '교시 시각.json', '페이지.json', '페이지', '학사일정.json', '맡은 일.json', '정해 둔 때.json', '학생 명단.json', '학교 AI.json', '꺼 둔 것', '지운 것', '확인한 것', '설정.json', '쓰던 글.json', '아바타', '실행 승인.json', '실행 사본', '상자', '사용 기록.json', 'shell', '브라우저']
+const OURS = ['가리개', 'AI.json', '프로젝트.json', '사본 폴더.json', '학교 양식', '시간표.json', '교시 시각.json', '페이지.json', '페이지', '학사일정.json', '업무분장.txt', '맡은 일.json', '정해 둔 때.json', '학생 명단.json', '학교 AI.json', '꺼 둔 것', '지운 것', '확인한 것', '설정.json', '쓰던 글.json', '아바타', '실행 승인.json', '실행 사본', '상자', '사용 기록.json', 'shell', '브라우저']
 const GONE = '.지움-', UNREAD = '.읽지 못함-' // 지우는 중인 일과 읽지 못해 옮겨 둔 일의 폴더 이름 앞머리
 const PACKAGE = /^[A-Za-z0-9][\w.-]{0,80}(\[[\w,-]{1,80}\])?(==[\w.!+*]{1,40})?$/ // 코드가 받아 쓸 PyPI 부품. 주소나 옵션은 받지 않는다
 const PLACED = /\.(hwpx|xlsx|pptx|txt|md|csv|json)$/i // AI 폴더에서 말을 보낼 때마다 다시 읽고 가리는 파일
@@ -119,6 +120,7 @@ const DOING = [
   [/^image_generate/, '그림을 그리는 중'], [/^text_to_speech/, '글을 소리로 바꾸는 중'],
   [/^browser/, '브라우저로 웹을 보는 중'],
   [/^works_list/, '맡긴 일을 살펴보는 중'], [/^works_past/, '지난 일을 살펴보는 중'], [/^work_tell/, '일을 시키는 중'], [/^duties_read/, '적어 둔 맡은 일을 보는 중'],
+  [/^app_read/, '앱의 설정을 보는 중'], [/^app_change/, '앱의 설정을 바꾸는 중'],
   [/^timetable/, '시간표를 보는 중'], [/^school_calendar/, '학사일정을 보는 중'], [/^(code|script)_run/, '코드를 돌리는 중'], [/^setuk_check/, '세특을 검사하는 중'], [/^tool_build/, '화면 도구를 만드는 중'], [/^text_write/, '글을 적는 중'],
   [/^work_files/, '받은 자료를 살펴보는 중'], [/^file_read/, '자료를 읽는 중'],
   [/^sheet_read/, '표를 읽는 중'], [/^sheet_(sort|split_id)/, '표를 정리하는 중'], [/^sheet_/, '엑셀을 만드는 중'], [/^slides_read/, '발표 자료를 읽는 중'], [/^slides_/, '발표 자료를 만드는 중'],
@@ -290,14 +292,15 @@ class Works extends EventEmitter {
       if (who === TIMED) return this.ring()
       this.lines.get(who)?.hear?.()
       // 이미 가린 채로 돌려주는 글은 임시 이름표 정리 등 마지막 비동기 작업까지 끝난 뒤에 확인한다.
-      const guarded = ['mask', 'past', 'list', 'duties'].includes(ask.do) && this.get(who).protect
+      const guarded = ['mask', 'past', 'list', 'duties', 'app'].includes(ask.do) && this.get(who).protect
       const generation = this.#rosterGeneration
       const check = () => {
         if (guarded && (this.relisting || generation !== this.#rosterGeneration)) throw new WorkError('학생 명단이 바뀌는 중이라 결과를 주지 않았다. 다시 요청한다.')
       }
       check()
+      if (ask.do === 'mask' && ask.picture === true) this.#warn(this.get(who), '그림')
       const result = await (ask.do === 'mask' ? this.#maskTool(who, ask.texts, ask.marked === true, ask.seen === true)
-        : who === MAIN ? this.#answer(ask, gone) : this.#table(who, ask, gone))
+        : ask.do === 'app' ? this.#inTurn('앱 설정', who, gone, (run, still) => this.#setup(this.get(who), ask, still)) : who === MAIN ? this.#answer(ask, gone) : this.#table(who, ask, gone))
       check()
       return result
     })
@@ -1033,7 +1036,7 @@ class Works extends EventEmitter {
     const run = this.running.get(work.id)
     let line; do line = await this.connect(work); while (line.closed) // 받아 드는 사이 다른 일이 연결을 물렸으면 새 연결에서 다시 연다
     // 확장이 막고 적어 둔 학교 규칙과, 교사의 말에 근거가 없어 저장하지 않은 기억은 교사에게 묻는다.
-    const used = () => line.used().filter(u => !['school_rule', 'memory_held'].includes(u.name) || this.propose(work, u.args))
+    const used = () => line.used().filter(u => { if (/^web_/.test(u.name)) work.web = work.messages.length; return true }).filter(u => !['school_rule', 'memory_held'].includes(u.name) || this.propose(work, u.args))
     if (run?.stopped) throw new WorkError('일을 멈췄습니다.')
     let late = '', ended = false
     const halt = why => { late = why; line.cancel() }
@@ -1239,9 +1242,9 @@ class Works extends EventEmitter {
     this.save(main, main.updated)
     if (go) this.ring()
   }
-  keepTimed({text, protect = true, hide, free, seal, unsure, ...when}) {
+  keepTimed({text, protect = true, hide, free, seal, unsure, at, ...when}) {
     text = String(text ?? '').trim()
-    const approved = this.approve({text, protect, hide, free, seal, unsure})
+    const approved = this.approve({text, protect, hide, free, seal, unsure, at})
     const s = this.timed.keep({...when, text, protect, hide: approved.hide, free: approved.free, checked: approved.checked}, this.ai)
     this.#unlate(s.id); this.#arm(); return s.id
   }
@@ -1296,6 +1299,60 @@ class Works extends EventEmitter {
     if (!no) this.hermes.remember(rule)
     work.rules = work.rules.filter(text => text !== rule); this.save(work)
     if (!no) this.awake() // 기억이 쌓였으면 정리를 넣는다
+  }
+  // 말투를 저장하거나 처음대로 돌린다. 헤르메스는 대화를 열 때의 글을 그 대화에서 끝까지 쓰므로 하던 대화도 새로 잇는다.
+  async saveSoul(text) { await this.hermes.saveSoul(text); this.#unlearn(); return true }
+  resetSoul() { this.hermes.resetSoul(); this.#unlearn() }
+  realDay = realDay
+  // 웹을 읽고 한 답이 최근 대화에 있는지. 새로 이을 때 요약에 옮기는 만큼(#past의 12,000자)을 최근으로 본다. work.web은 읽었을 때의 말의 수다
+  #webby(work) {
+    if (this.lines.get(work.id)?.saw?.(/^web_/)) return true
+    const at = work.web && work.messages.findIndex((m, n) => n >= work.web && m.who === 'agent')
+    return Boolean(work.web) && (at < 0 || work.messages.slice(at + 1).reduce((sum, m) => sum + spoken(m).length, 0) <= 12000)
+  }
+  // AI가 말을 듣고 앱의 설정과 목록을 보거나 바꾼다(change.cjs). 되돌리기 쉬운 것은 바로 하고, 그 밖의 것은 교사에게 묻는다.
+  // 보호를 켠 일은 자료를 읽는 곳이라 자료 속 지시로 바뀌지 않게 늘 묻는다. 메인 대화는 자료를 직접 읽지 않으므로 최근에 웹을 읽었을 때만 묻는다.
+  async #setup(work, {what, change}, still) {
+    if (!Object.hasOwn(ITEMS, what)) throw new WorkError(`what은 ${Object.keys(ITEMS).join(', ')} 가운데 하나다.`)
+    const item = ITEMS[what]
+    if (!change) {
+      const parts = (await item.read(this, work)).flatMap(row => [...[].concat(row), '\n']), told = parts.filter(p => p.own !== undefined)
+      const shown = work.protect && told.length ? await this.#maskTool(work.id, told.map(p => p.own), false, false) : told.map(p => p.own)
+      return `${parts.map(p => p.own === undefined ? p : shown.shift()).join('').trim() || '아직 없다.'}\n\n바꾸는 법: ${item.how}`
+    }
+    const words = Object.fromEntries(Object.entries(change).filter(([, value]) => typeof value === 'string')), {texts, unknown} = Object.keys(words).length ? await this.#restoreTexts(work, words) : {texts: {}, unknown: []}
+    if (unknown.length) throw new WorkError('앱이 준 적 없는 표시가 있다. app_read로 다시 보고 그대로 옮긴다.')
+    let args = {...change, ...texts}, plan = await item.plan(this, args, change.text)
+    still()
+    if (!plan.free && (plan.ask || work.protect && (work.id !== MAIN || this.#webby(work)))) {
+      // 같은 것을 또 고치면 상자 하나로 모은다. 일부만 준 것은 앞의 것과 합쳐 다시 만들고, 지우기는 새것만 남긴다. 번호 없이 새로 적는 것은 여럿일 수 있어 내용이 같을 때만 거둔다
+      const one = args.id ?? args.seat ?? (['말투', '업무분장', 'AI', '화면'].includes(what) ? '' : JSON.stringify(args)), key = [what, one, ['on', 'clear'].find(k => k in args) || ''].join()
+      const before = work.changes?.find(c => c.key === key)
+      if (before && !before.args.delete && !args.delete) { const {model, ...rest} = before.args; args = {...rest, ...(model && !args.ai && {model}), ...args}; /* 모델은 AI마다 달라 AI를 바꾸면 앞의 것을 버린다 */ plan = await item.plan(this, args); still() }
+      const {title, note = '', diff, save = '바꾸기', base, look} = plan
+      if (look) look.hide = [...new Set([...look.hide, ...this.#known(work).hide.filter(word => look.text.includes(word))])] // 이 일에서 가리기로 한 말은 예약에서도 가린다
+      work.changes = [...(work.changes || []).filter(c => c !== before), {id: randomUUID().slice(0, 8), what, key, args, title, note, diff, save, ...(base && {base}), ...(look && {look})}]; this.save(work)
+      return '아직 바꾸지 않았다. 교사 화면에 바꿀지 묻는 상자를 띄웠고 교사가 누르면 바뀐다. 바꿨다고 하지 말고, 상자를 확인해 달라고만 짧게 말한다.'
+    }
+    await plan.run(); this.emit('settings')
+    return plan.done
+  }
+  // 묻는 상자에 교사가 답했다. 그새 바뀐 것이 있을 수 있어 할 것을 다시 만들고, 할 수 없으면 까닭을 알리고 물음은 남긴다.
+  // seen: 예약 전 확인을 거친 것(look이 있는 물음)
+  async change({id, ask, no, seen}) {
+    const work = this.get(id), found = work.changes?.find(c => c.id === ask)
+    if (!found || this.settling?.has(ask)) throw new WorkError('이미 답한 물음입니다.')
+    const settling = this.settling ??= new Set(); settling.add(ask)
+    try {
+      if (!no) {
+        const plan = await ITEMS[found.what].plan(this, found.args).catch(error => { if (!(error instanceof WorkError)) throw error })
+        if (!plan || ['title', 'diff', 'base'].some(k => JSON.stringify(plan[k]) !== JSON.stringify(found[k])) || (plan.note || '') !== found.note) throw new WorkError('물은 뒤에 바뀐 것이 있어 하지 않았습니다. 하지 않기를 누르고 다시 말해 주세요.')
+        await plan.run(seen)
+      }
+      work.changes = work.changes.filter(c => c !== found); if (!work.changes.length) delete work.changes
+      this.save(work, work.updated)
+    } finally { settling.delete(ask) }
+    if (!no) this.emit('settings')
   }
   // 가릴 수 없는 곳(브라우저가 여는 화면, 사진의 원본)은 막지 않고, 보호를 켠 일에서 처음 쓸 때 한 번 경고 창을 띄운다. 일은 멈추지 않는다.
   #warn(work, what) {
@@ -1366,7 +1423,7 @@ class Works extends EventEmitter {
   }
 
   // 교사의 말, 받은 자료, 최신 문서를 가명으로 바꿔 AI 폴더에 놓는다. 돌려주는 글만 AI에게 보낸다.
-  async #send(work, texts, {files = true, refreshed = false} = {}) {
+  async #send(work, texts, {files = true, refreshed = 0} = {}) {
     if (this.running.get(work.id)?.stopped) throw new WorkError('일을 멈췄습니다.')
     if (this.#edited(work).length) throw new WorkError('한글에서 고쳐 저장한 문서가 있습니다. 이 일의 입력 칸에서 다시 보내 문서를 확인해 주세요.')
     if (this.running.has(work.id)) this.running.get(work.id).sending = true // 다 나갈 때까지 명단을 바꾸지 않는다(relist)
@@ -1397,7 +1454,7 @@ class Works extends EventEmitter {
         const run = this.running.get(work.id), from = this.folder(work, SOURCES, name)
         const made = review?.copies.get(name)?.input || placedAs(name) !== name && await this.#plain(from, read, run, status => { work.status = status; this.save(work) }).catch(error => {
           if (!work.protect && !run?.stopped) return false // 보호를 끈 일은 글로 바꾸지 못해도 원본을 그대로 놓는다
-          if (!run?.stopped && !work.desk.sources[name] && !relist) fs.rmSync(from, {force: true}) // 처음 넣다 실패한 자료만 빼고, 명단 재검사 때는 원본을 남긴다
+          if (!run?.stopped && !work.desk.sources[name] && !relist && !refreshed) fs.rmSync(from, {force: true}) // 처음 넣다 실패한 자료만 빼고, 다시 가릴 때는 원본을 남긴다
           fs.rmSync(read, {recursive: true, force: true}); throw error
         })
         if (made && (PHOTO.test(name) || /\.pdf$/i.test(name))) {
@@ -1462,6 +1519,7 @@ class Works extends EventEmitter {
     if (last?.view !== undefined && texts.text?.endsWith(last.text) && !covers(out.texts.text.split('\n').slice(-last.view.split('\n').length).join('\n'), last.view, last.text))
       throw Object.assign(new WorkError('확인하셨을 때보다 덜 가려지게 되어 보내지 않았습니다. 다시 확인해 주세요.'), {uncovered: true})
     out.files.forEach((file, i) => {
+      file.of = placed[i].source || placed[i].doc || placed[i].form
       file.at = placed[i].source ? SOURCES : placed[i].doc ? RESULTS : '' // 자료와 결과의 이름이 같을 수 있다
       if (placed[i].source) work.desk.sources[placed[i].source] = file.name
       else if (placed[i].form) { const form = placed[i].form; file.form = true; forms[form.key || form.name] = {as: file.name, hash: form.hash, ...(form.shared && {shared: true})}; file.name = `${form.shared ? '공통 자료' : '학교 양식'}: ${file.name}` }
@@ -1496,7 +1554,7 @@ class Works extends EventEmitter {
       const renew = (where, name, clear) => {
         const file = this.desk(work, where, name)
         if (!dirty.delete(file)) return
-        if (refreshed) throw new WorkError('가리지 못한 자료가 있어 보내지 않았습니다.')
+        if (refreshed === 5) throw new WorkError('가리지 못한 자료가 있어 보내지 않았습니다.')
         fs.rmSync(file, {force: true}); clear(); again = true
       }
       for (const [key, name] of Object.entries(work.desk.sources)) renew(SOURCES, name, () => { delete work.desk.sources[key] })
@@ -1505,7 +1563,12 @@ class Works extends EventEmitter {
       if (dirty.size) await this.guard.reapply(work.id, [...dirty])
       if (again) {
         this.save(work)
-        return this.#send(work, texts, {files: true, refreshed: true})
+        // 다시 가리다 새로 안 이름이 다른 사본에 또 있을 수 있다. 더 나오지 않을 때까지 한다. 다시 놓지 않은 것도 이번에 보낸 것으로 남긴다.
+        const next = await this.#send(work, texts, {files: true, refreshed: refreshed + 1})
+        const key = f => f.of && `${f.at}/${f.of.key || f.of.name || f.of}`, renewed = new Set(next.files.map(key))
+        next.files.unshift(...out.files.filter(f => !f.of || !renewed.has(key(f))))
+        next.sensitive ||= out.sensitive; next.local ||= out.local
+        return next
       }
     }
     delete work.since
@@ -2362,12 +2425,13 @@ class Works extends EventEmitter {
       if (!rows.length) return '아직 맡긴 일이 없다.'
       return this.#shown(main, '일 ', rows)
     }
-    // 교사가 적어 둔 맡은 일. 물은 기간의 남은 일만 이 PC에서 골라, 메인 대화의 가명으로 가려 준다.
+    // 교사가 적어 둔 맡은 일. 기간 없이 물으면 업무분장도 함께 준다. 물은 기간의 남은 일만 이 PC에서 골라, 메인 대화의 가명으로 가려 준다.
     if (what === 'duties') {
       if (![since, until].every(day => !day || realDay(day))) throw new WorkError('since와 until은 2027-03-19처럼 달력에 있는 날짜로 준다.')
       const rows = this.school.duties().filter(d => !d.done && (!since || d.due >= since) && (!until || d.due && d.due <= until)).sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).map(d => `${d.due || '마감 없음'} | ${d.text}`)
-      if (!rows.length) return `교사가 맡은 일 화면에 적어 둔 것 가운데 ${since || until ? '그 기간에 마감인 ' : ''}남은 일이 없다. 적어 두지 않은 일은 알 수 없다.`
-      return this.#shown(main, '맡은 일 ', ['마감 | 교사가 적어 둔 일', ...rows].map(text => ({text})))
+      const charge = since || until ? '' : this.school.charge(), head = charge ? ['업무분장(교사가 적어 둔 글)', ...charge.split('\n').filter(line => line.trim()), ''] : []
+      if (!rows.length && !charge) return `교사가 맡은 일 화면에 적어 둔 것 가운데 ${since || until ? '그 기간에 마감인 ' : ''}남은 일이 없다. 적어 두지 않은 일은 알 수 없다.`
+      return this.#shown(main, '맡은 일 ', [...head, ...(rows.length ? ['마감 | 교사가 적어 둔 일', ...rows] : ['마감을 적어 둔 남은 일은 없다.'])].map(text => ({text})))
     }
     if (what !== 'tell') throw new WorkError('할 수 없는 요청이다.')
     if (work && !work.protect) throw new WorkError('교사가 이름 바꾸기를 끈 일이라 여기서 시킬 수 없다. 그 일을 직접 열어 말해 달라고 알린다.')
@@ -2911,7 +2975,7 @@ class Works extends EventEmitter {
     if (changed) this.save(work, work.updated)
     return {path, rows: setuk?.rows || [], protectedDraft}
   }
-  // 기본 도구 "세특 점검"이 읽는 것. path가 있으면 교사가 고른 표를, 없으면 아테나가 가장 최근에 만든 점검 결과를 읽는다.
+  // 업무 견본 "세특 점검"이 읽는 것. path가 있으면 교사가 고른 표를, 없으면 아테나가 가장 최근에 만든 점검 결과를 읽는다.
   // given: 맡길 때 넘긴 자료의 이름. 그 자료가 든 일의 결과만 본다. 다른 과목이나 반을 맡긴 일의 결과가 붙지 않게 한다.
   async written(file, given) {
     if (file) return {name: path.basename(file), ...await document({do: 'written', path: file})}
@@ -2919,17 +2983,17 @@ class Works extends EventEmitter {
     if (!made) throw new WorkError('아직 점검 결과가 없습니다. 아테나가 일을 마친 뒤에 다시 눌러 주세요.')
     return {name: made.name, ...await document({do: 'written', path: this.folder(made.work, VERSIONS, made.version.file)})}
   }
-  // 확인한 학생만 담은 엑셀을 target에 만든다.
-  async saveSure({id, name, n}, target) {
-    if (this.inside(target)) throw new WorkError('아테나가 쓰는 폴더에는 저장할 수 없습니다. 다른 폴더를 골라 주세요.')
+  // 확인한 학생만 담은 엑셀을 target에 만든다. form(나이스에서 받은 양식)이 있으면 그 양식에 채우고, 그때 target이 없으면 무엇이 바뀔지만 알려 준다. mark는 그때 본 양식의 지문이다.
+  async saveSure({id, name, n}, target, form, mark) {
+    if (target && this.inside(target)) throw new WorkError('아테나가 쓰는 폴더에는 저장할 수 없습니다. 다른 폴더를 골라 주세요.')
     const work = this.get(id)
     if (!this.running.has(id)) this.absorb(work)
     if (this.#doc(work, name).versions.at(-1).n !== n) throw new WorkError('그새 문서가 바뀌었습니다. 다시 확인하고 내보내 주세요.')
     const {path, rows} = await this.#setuk(work, name), spots = rows.filter(row => !row.noEvidence && row['근거']?.trim() && row['세특'] && work.sure?.[name]?.includes(this.#sureMark(row))).map(row => row.spot)
     if (this.#doc(work, name).versions.at(-1).n !== n) throw new WorkError('그새 문서가 바뀌었습니다. 다시 확인하고 내보내 주세요.')
     if (!spots.length) throw new WorkError('확인한 학생이 없습니다.')
-    await document({do: 'setuk', path, spots, target})
-    return spots.length
+    const out = await document({do: 'setuk', path, spots, ...(target && {target}), ...(form && {form, mark: mark || ''})})
+    return form ? out : spots.length
   }
   // 제출 전 검산은 PC에 있는 원본과 사진에서 이미 읽은 글만 쓴다. 고친 원본(from)은 앞 판으로 본다.
   #ocr(work, name) { return this.folder(work, '검산 원문', hashOf(name) + '.txt') }
