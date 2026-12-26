@@ -937,11 +937,11 @@ def test_기계가_지은_번호와_받는_이_없는_주소는_그냥_둔다():
 def test_이름_바로_뒤의_오래된_날짜는_생일로_본다():
     this = time.localtime().tm_year
     _, (old, new) = masked("김하늘 2009.03.04 / 이서준 09-11-20 / 박도윤 (2010년 5월 6일) 남", f"김하늘 {this}.03.04 전입 / 이서준 1/2/3 / 박도윤 9.5/10 점")
-    assert not re.search(r"2009|09-11|2010", old) and old.count("[생년월일") == 3
+    assert not re.search(r"2009|09-11|2010", old) and old.count("[생년") == 3
     for plain in ("김하늘 10/5/8", "김하늘 90/10/20 점", "홍길동 2015.3.1 임용", "홍길동, 2010년 3월 2일 전입", "교장 홍길동\n2019. 3. 4."):
-        assert "[생년월일" not in masked(plain)[1][0]
+        assert "[생년" not in masked(plain)[1][0]
     for birth in ("김하늘 2009.3.4. 남학생", "김하늘 2009년 3월 4일 출생", "김하늘\t2009-03-04\t부산광역시"):
-        assert "[생년월일" in masked(birth)[1][0]
+        assert "[생년" in masked(birth)[1][0]
     assert masked("김하늘 09.03.04", "번호 109.03.045")[1][1] == "번호 109.03.045"
     assert f"{this}.03.04 전입" in new and "1/2/3" in new and "9.5/10 점" in new
 
@@ -951,13 +951,13 @@ def test_이름_앞뒤에_날짜만_적힌_생일을_가린다():
                   "김하늘(여, 2009-3-4)", "김하늘 10203 2009.3.4", "10203\t김하늘\t남\t2009.3.4", "김하늘(1학년 2반, 2009.03.04.)", "김하늘 09.3.4생",
                   "김하늘 2009.3.4에 태어남", "김하늘 2009-03-04로 등록됨", "김하늘 | 2009-03-04 00:00:00",
                   "2009.03.04. 김하늘", "2009-03-04\t김하늘\t남", "1. 2009년 3월 4일 김하늘 학생", "| 2009.03.04 | 김하늘 |"):
-        assert "[생년월일" in masked(birth)[1][0], birth
+        assert "[생년" in masked(birth)[1][0], birth
 
 
 def test_이름_곁의_다른_날짜는_생일로_보지_않는다():
     for plain in ("홍길동 2015.3.1.자 발령", "이서준 2017.3.1. ~ 2018.2.28.", "윤동주 1917.12.30", "김하늘 상담일 2019.5.2", "김하늘 2019.5.2 09:30", "김하늘 10.5.8",
                   "2019.5.2 김하늘 상담", "2019.5.2 김하늘 학생 상담", "2019.5.2 김하늘이 결석했다.", "2019. 5. 2. 김하늘 외 3명", "작성일: 2019.05.02 / 홍길동", "수상일 2019.5.2 김하늘", "2019. 3. 4.\n홍길동", "2026.03.04 김하늘"):
-        assert "[생년월일" not in masked(plain)[1][0], plain
+        assert "[생년" not in masked(plain)[1][0], plain
 
 
 def test_머리글_없는_표는_이름_옆_날짜를_생일로_보고_머리글이_있으면_그_머리글의_날짜로_본다():
@@ -982,7 +982,7 @@ def test_날짜_서식인_생년월일_칸도_가린다(tmp_path):
     (tmp_path / "자료").mkdir()
     privacy.send(str(tmp_path / "book.json"), True, {"text": "정리해 줘"}, [{"path": str(tmp_path / "명단.xlsx"), "name": "명단.xlsx", "folder": str(tmp_path / "자료")}])
     sheet = load_workbook(tmp_path / "자료" / "명단.xlsx").active
-    assert [str(sheet.cell(r, 2).value).startswith("[생년월일") for r in (2, 3)] == [True, True] and sheet["C2"].value == datetime(2025, 3, 2)
+    assert [sheet.cell(r, 2).value for r in (2, 3)] == ["[생년1]-03-04", "[생년2]-11-20"] and sheet["C2"].value == datetime(2025, 3, 2)
     assert privacy.Book(str(tmp_path / "book.json")).unmask(sheet["B2"].value) == "2009-03-04"
     privacy.receive(str(tmp_path / "book.json"), {}, [{"path": str(tmp_path / "자료" / "명단.xlsx"), "target": str(tmp_path / "돌아온 것.xlsx")}])
     assert load_workbook(tmp_path / "돌아온 것.xlsx").active["B2"].value == datetime(2009, 3, 4)  # 글이 아니라 날짜로 돌아온다
@@ -2983,7 +2983,7 @@ def test_머리글이_뚜렷한_열은_칸에_덧붙은_것을_떼고_본다(tit
 def test_달과_날만_적은_생일은_가리지_않아_생일표를_만들_수_있다():
     grid = [["이름", "생일"], ["김민준", "3월 5일"], ["이서연", "3.5."], ["박도윤", "11/2"], ["최서현", "2014-07-09"]]
     book, _ = masked(*[v for row in grid for v in row], tables=[grid])
-    assert [book.mask(row[1]) for row in grid[1:]] == ["3월 5일", "3.5.", "11/2", "[생년월일1]"]
+    assert [book.mask(row[1]) for row in grid[1:]] == ["3월 5일", "3.5.", "11/2", "[생년1]-07-09"]
 
 
 def test_숫자로_넣은_전화는_새_글에_0과_줄표를_붙여_되돌린다():
@@ -3011,7 +3011,7 @@ def test_웹_표의_빈칸과_문자_표기는_값이_아니고_그대로_되돌
     (tmp_path / "ai").mkdir()
     sent = privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "ai")}])["files"][0]
     made = (tmp_path / "ai" / sent["name"]).read_text(encoding="utf-8")
-    assert "<td>[생년월일1]&nbsp;</td><td>[주소1]</td>" in made and made.count("<td>&nbsp;</td>") == made.count("<td><br></td>") == 2
+    assert "<td>[생년1].3.5.&nbsp;</td><td>[주소1]</td>" in made and made.count("<td>&nbsp;</td>") == made.count("<td><br></td>") == 2
     privacy.receive(str(tmp_path / "b.json"), {}, [{"path": str(tmp_path / "ai" / sent["name"]), "target": str(tmp_path / "back.html")}])
     assert (tmp_path / "back.html").read_text(encoding="utf-8") == text
 
@@ -3224,3 +3224,171 @@ def test_제목_줄이_있는_명단의_머리글은_사람이_아니다(tmp_pat
     file, = privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(tmp_path / "명단.xlsx"), "name": "명단.xlsx", "folder": str(tmp_path / "ai")}])["files"]
     cells = [[c.value for c in row] for row in load_workbook(tmp_path / "ai" / file["name"]).active]
     assert cells[1][:2] == ["이름", title] and not {v for row in cells for v in row} & {*values, "김민준", "이서연", "박도윤"}
+
+
+def _rounded(tmp_path, source, change=lambda path: None):
+    """보내고 되돌린 파일. AI가 볼 사본의 자리와 글, 되돌린 파일의 자리."""
+    (tmp_path / "ai").mkdir()
+    sent, = privacy.send(str(tmp_path / "b.json"), True, {}, [{"path": str(source), "name": source.name, "folder": str(tmp_path / "ai")}])["files"]
+    copy, back = tmp_path / "ai" / sent["name"], tmp_path / f"back{source.suffix}"
+    change(copy)
+    privacy.receive(str(tmp_path / "b.json"), {}, [{"path": str(copy), "target": str(back)}])
+    return copy, back
+
+
+@pytest.mark.parametrize("birth, sent", [
+    ("2014-07-09", "[생년1]-07-09"), ("2014. 7. 9.", "[생년1]. 7. 9."), ("2014년 7월 9일", "[생년1]년 7월 9일"), ("14.7.9", "[생년1].7.9"),
+    ("20140709", "[생년1]0709"), ("140709", "[생년1]0709"), ("2014.7.9.(음)", "[생년1].7.9.(음)")])
+def test_생년월일은_해만_가리고_달과_날은_보낸다(birth, sent):
+    grid = [["이름", "생년월일"], ["김민준", birth]]
+    book, (_, text) = masked("이름 | 생년월일", f"김민준 | {birth}", tables=[grid])
+    assert text == f"[학생1] | {sent}" and book.unmask(text) == f"김민준 | {birth}"
+    assert book.unmask("[생년1]년에 태어남") == f"{re.match('20140709|140709|[0-9]+', birth)[0].removesuffix('0709')}년에 태어남"
+
+
+def test_남긴_달과_날이_다른_학생의_학번과_같아도_그대로_둔다(tmp_path):
+    rows = [["학번", "이름", "생년월일"], [1224, "김가람", 20140709], [1225, "이서준", 20141224], [709, "박도윤", 141225]]
+    book = Workbook()
+    for row in rows:
+        book.active.append(row)
+    book.save(tmp_path / "명단.xlsx")
+    copy, back = _rounded(tmp_path, tmp_path / "명단.xlsx")
+    assert [c.value for c in load_workbook(copy).active["C"]][1:] == ["[생년1]0709", "[생년2]1224", "[생년3]1225"]
+    assert [[c.value for c in row] for row in load_workbook(back).active] == rows
+
+
+@pytest.mark.parametrize("rows", [
+    ["시트 | 주소 | 값", "합계 | B2 | 10", "평균 | C4 | 5"], ["사이트 | 주소 | 비고", "학교 | https://school.go.kr | 공개", "도서관 | 추후 안내 | "],
+    ["장비 | IP 주소 | 층", "프린터 | 10.0.0.21 | 2층", "서버 | 10.0.0.22 | 1층"], ["연도 | 출생아 수", "2015 | 438420", "2016 | 406243"], ["학번 | 인원", "2024 | 120", "2025 | 118"]])
+def test_사람이_없는_표의_주소와_수는_말에서_가리지_않는다(rows):
+    text = "이 표 설명해 줘\n" + "\n".join(rows)
+    book = privacy.Book()
+    privacy.find(book, [text], [], (["말"], []))
+    assert book.mask(text) == text
+
+
+def test_행사_표의_이름표는_주소로_보지_않는다():
+    text = "행사명 | 과학관 체험\n주소 | 국립중앙과학관\n담당 | 김가람\n시간 | 14시\n준비물 | 도시락"
+    book = privacy.Book()
+    privacy.find(book, [text], [], (["말"], []))
+    assert "시간 | 14시\n준비물 | 도시락" in book.mask(text)
+
+
+@pytest.mark.parametrize("text, hidden", [
+    ('학번\t이름\t주소\t생년월일\n20301\t김가람\t"동탄지성로 42\n101동 202호"\t140711\n20302\t이서준\t솔빛로 7\t140912', ["20301", "김가람", "지성로 42", "202호", "140711", "20302", "이서준", "솔빛로", "140912"]),
+    ("학번\t생년월일\t주소\n20301\t2010-07-11\t솔빛로 7\n20302\t2010-09-12\t동탄지성로 42", ["20301", "2010", "솔빛로", "지성로 42"]),
+    ("김가람 학생 전입 서류 써줘\n생년월일\t140709\n주소\t솔빛로 7\n집전화\t372-1234", ["김가람", "140709", "솔빛로", "372-1234"]),
+    ("이름 | 주소\n김가람 | 동탄지성로 42\n이서준 | 솔빛로 7", ["김가람", "지성로 42", "이서준", "솔빛로"])])
+def test_줄바꿈이_든_칸과_바깥_줄_없는_두_칸_명단도_읽는다(text, hidden):
+    book = privacy.Book()
+    privacy.find(book, [text], [], (["말"], []))
+    assert not [word for word in hidden if word in book.mask(text)] and book.unmask(book.mask(text)) == text
+
+
+@pytest.mark.parametrize("value", ["2014-07-09 서울 출생", "2014.7.9.(수)"])  # 요일은 태어난 해를 알려 준다
+def test_날짜_말고_다른_글이_든_생년월일은_통째로_가린다(value):
+    book, _ = masked("", tables=[[["이름", "생년월일"], ["김민준", value], ["이서연", "2014-08-01"]]])
+    assert book.mask(value) == "[생년월일1]" and book.unmask(book.mask(value)) == value
+
+
+def test_가리라고_한_생년월일은_달과_날까지_가린다():
+    book, _ = masked("", tables=[[["이름", "생년월일"], ["김민준", "2014-07-09"]]])
+    old = book.mask("2014-07-09")
+    book.add("2014-07-09", "생년월일", explicit=True)
+    assert book.mask("2014-07-09") == "[생년월일1]" and book.unmask(f"{old} [생년월일1]") == "2014-07-09 2014-07-09"
+
+
+def test_숫자로_넣은_생년월일은_달과_날을_남기고_다시_숫자로_돌아온다(tmp_path):
+    book = Workbook()
+    for row in (["이름", "생년월일"], ["김민준", 140709], ["이서연", 20141224], ["박도윤", 90304], ["최하은", 40304]):  # 앞의 0이 빠진 090304와 엑셀이 센 날짜 2010-05-06은 글자로 가를 수 없다
+        book.active.append(row)
+    book.save(tmp_path / "명단.xlsx")
+    copy, back = _rounded(tmp_path, tmp_path / "명단.xlsx")
+    assert [c.value for c in load_workbook(copy).active["B"]] == ["생년월일", "[생년1]0709", "[생년2]1224", "[생년월일1]", "[생년월일2]"]
+    assert [c.value for c in load_workbook(back).active["B"]] == ["생년월일", 140709, 20141224, 90304, 40304]
+
+
+@pytest.mark.parametrize("heads, row", [
+    (["번호", "이름", "연락처", "생년월일"], ["{n}", "{name}", "010-2345-67{n}1", "1407{n}"]),
+    (["생년월일", "연락처", "이름"], ["2014. 7. {n}.", "010-2345-67{n}1", "{name}"]),
+    (["이름", "성별", "생년월일"], ["{name}", "남", "1407{n}"])])
+@pytest.mark.parametrize("tab", ["\t", " | "])
+def test_말에_붙여_넣은_명단도_머리글을_읽는다(heads, row, tab):
+    lines = [[cell.format(n=n, name=name) for cell in row] for n, name in enumerate(["김가람", "이서준", "박도윤"], 11)]
+    text = "이 명단으로 생일표 만들어 줘\n" + "\n".join(tab.join(line) for line in [heads, *lines])
+    book = privacy.Book()
+    privacy.find(book, [text], [], (["말"], []))
+    sent, births = book.mask(text), [line[heads.index("생년월일")] for line in lines]
+    assert not [value for value in births if value in sent] and sent.count("[생년") == 3 and "[학번" not in sent and book.unmask(sent) == text
+
+
+def test_말에_붙여_넣은_표의_이름_열에_적힌_보통_말은_그대로_둔다():
+    text = "사물함 배정표\n번호 | 성명 | 열쇠\n01 | 김은찬 | 분실\n02 | 공용 | 담임 보관\n03 | 고장 | 수리 중"
+    book = privacy.Book()
+    privacy.find(book, [text], [], (["말"], []))
+    assert "02 | 공용 | " in book.mask(text) and "03 | 고장 | " in book.mask(text) and "김은찬" not in book.mask(text)
+
+
+def test_칸마다_테두리가_따로_있는_표도_머리글을_읽는다():
+    cell = lambda value: f"<td><table><tr><td>{value}</td></tr></table></td>"
+    rows = [["이름", "주소", "집전화", "생년월일"], ["김가람", "동탄지성로 42", "372-1234", "140709"], ["이서준", "솔빛로 7", "372-5678", "141224"]]
+    text = "<table>" + "".join(f"<tr>{''.join(map(cell, row))}</tr>" for row in rows) + "</table>"
+    book, (sent,) = masked(text, tables=privacy._written_tables(text))
+    assert not [value for row in rows[1:] for value in row if value in sent] and book.unmask(sent) == text
+
+
+def _pivoted(path, keep):
+    """피벗이 있는 통합 문서. keep이 아니면 원본 표를 지운 것이다."""
+    from datetime import datetime
+    from openpyxl.pivot.cache import CacheDefinition, CacheField, CacheSource, FieldGroup, RangePr, SharedItems, WorksheetSource
+    from openpyxl.pivot.fields import DateTimeField, Index, Number, Text
+    from openpyxl.pivot.record import Record, RecordList
+    from openpyxl.pivot.table import DataField, FieldItem, Location, PivotField, RowColField, TableDefinition
+    heads = ["학번", "이름", "생년월일", "점수"]
+    rows = [(20315, "김가람", datetime(2011, 3, 5), 87), (20316, "이서준", datetime(2011, 12, 24), 91), (20317, "박도윤", datetime(2011, 9, 17), 78)]
+    book = Workbook()
+    book.active.title = "명단"
+    for row in [heads, *rows] if keep else [["성적 정리"]]:
+        book.active.append(row)
+    items = [SharedItems(_fields=[Number(v=row[0]) for row in rows], minValue=20315, maxValue=20317), SharedItems(_fields=[Text(v=row[1]) for row in rows]),
+             SharedItems(containsDate=True, minDate=rows[0][2], maxDate=rows[1][2]), SharedItems(containsNumber=True, minValue=78, maxValue=91)]
+    cache = CacheDefinition(cacheSource=CacheSource(type="worksheet", worksheetSource=WorksheetSource(ref="A1:D4", sheet="명단")), recordCount=3, id="rId1",
+                            cacheFields=[CacheField(name=name, sharedItems=item, fieldGroup=FieldGroup(base=2, rangePr=RangePr(groupBy="months", startDate=rows[0][2], endDate=datetime(2011, 12, 25))) if name == "생년월일" else None) for name, item in zip(heads, items)])
+    cache.records = RecordList(r=[Record(_fields=[Index(v=n), Index(v=n), DateTimeField(v=row[2]), Number(v=row[3])]) for n, row in enumerate(rows)])
+    table = TableDefinition(name="피벗1", cacheId=1, dataCaption="값", location=Location(ref="A3:B7", firstHeaderRow=1, firstDataRow=1, firstDataCol=1), rowFields=[RowColField(x=0)], dataFields=[DataField(name="합계", fld=3)],
+                            pivotFields=[PivotField(axis="axisRow", items=[FieldItem(x=n) for n in range(3)]), PivotField(), PivotField(), PivotField(dataField=True)])
+    table.cache = cache
+    book.create_sheet("피벗")._pivots.append(table)
+    book.save(path)
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_엑셀_피벗이_저장해_둔_자료도_가리고_되돌린다(tmp_path, keep):
+    _pivoted(tmp_path / "성적.xlsx", keep)
+    with zipfile.ZipFile(tmp_path / "성적.xlsx") as made:  # 정의와 줄의 번호는 다를 수 있고, 둘은 rels로 이어진다
+        old = {name.replace("pivotCacheRecords1", "pivotCacheRecords7"): made.read(name).replace(b"pivotCacheRecords1", b"pivotCacheRecords7") for name in made.namelist()}
+    with zipfile.ZipFile(tmp_path / "성적.xlsx", "w") as made:
+        for name, data in old.items():
+            made.writestr(name, data)
+    copy, back = _rounded(tmp_path, tmp_path / "성적.xlsx", lambda path: load_workbook(path).save(path))
+    parts = lambda path: {name: data.read(name).decode() for data in [zipfile.ZipFile(path)] for name in data.namelist() if "pivotCache" in name and ".rels" not in name}
+    sent = "".join(parts(copy).values())
+    assert not re.search("2031[567]|2011-|김가람|이서준|박도윤", sent) and '"91"' in sent and "-12-24T00:00:00" in sent
+    made = parts(back)
+    assert made["xl/pivotCache/pivotCacheRecords1.xml"] == parts(tmp_path / "성적.xlsx")["xl/pivotCache/pivotCacheRecords7.xml"]
+    assert '<n v="20315"' in made["xl/pivotCache/pivotCacheDefinition1.xml"] and "[" not in made["xl/pivotCache/pivotCacheDefinition1.xml"]
+
+
+def test_워드와_한글의_고르기_목록에_숫자로_든_학번도_가린다():
+    book = privacy.Book()
+    book.add("20315", "학번")
+    word = '<w:dropDownList w:lastValue="20315"><w:listItem w:displayText="20315" w:value="20315"/></w:dropDownList><w:listEntry w:val="20315"/><w:tblW w:w="20315" w:type="dxa"/><w:t>학번</w:t>'
+    hwpx = '<hp:comboBox selectedValue="20315"><hp:listItem displayText="20315" value="20315"/></hp:comboBox><hp:sz width="20315"/><hp:t>학번</hp:t>'
+    for name, text in (("word/document.xml", word), ("Contents/section0.xml", hwpx)):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as file:
+            file.writestr(name, text)
+        read = lambda made: zipfile.ZipFile(io.BytesIO(made)).read(name).decode()
+        sent = privacy._zip_texts(data.getvalue(), book.mask)
+        assert read(sent).count("20315") == 1 and re.search('(?:w:w|width)="20315"', read(sent)), name
+        assert read(privacy._zip_texts(sent, book.unmask)) == text

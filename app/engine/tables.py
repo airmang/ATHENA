@@ -61,7 +61,7 @@ def run(book_path: str, protect: bool, path: str, ask: dict) -> str:
         last = int(ask["last_row"])
     if last == top:
         raise EditError("머리 줄 아래에 줄이 없습니다.")
-    numbers = {p["fake"]: int(p["real"]) for p in book.pairs if p.get("number") and p["real"].isdigit()} if protect else {}
+    numbers = {fake: value for fake, value in privacy.numbered(book).items() if isinstance(value, int)} if protect else {}
     real = lambda v: v if not isinstance(v, str) else numbers[v.strip()] if v.strip() in numbers else book.unmask(v, False) if protect else v
     if ask["do"] == "split" and protect and any(isinstance(v := sheet.cell(row, first).value, str) and v.strip() != real(v) and book._fake.get(v.strip(), {}).get("kind") != "학번" for row in range(top + 1, last + 1)):
         raise EditError("학번 열이 아닙니다. 학번이 아닌 가려진 값은 나누지 않습니다.")

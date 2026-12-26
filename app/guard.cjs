@@ -23,6 +23,8 @@ function decode(texts, result) {
 
 const placeholder = /\[(\p{L}+)([1-9][0-9]{0,5})\]/gu
 const given = /^\[(학생|교사|보호자)이름([1-9][0-9]{0,5})\]$/
+// 생년월일은 해만 가려 [생년1]-07-09로 나간다(privacy.py shown_as). 교사에게 보일 때 쓰게 짝에 나간 글을 적는다. 규격의 답에는 표시만 있다
+const sending = review => ({...review, pairs: review.pairs.map(p => /^\[생년\d+\]$/.test(p.fake) ? {...p, sent: p.fake + p.real.slice(p.real.search(/\D|$|(?<=\d)\d{4}(?!\d)/))} : p)})
 // 실제 가린 표시만 센다. 한국 학교의 성을 뗀 표시는 같은 사람으로 묶는다.
 function masked(known, texts) {
   const seen = new Set()
@@ -274,7 +276,7 @@ class Guard {
       return this.#rpc('athena/' + method, {...params, scope})
     })
   }
-  review(scope, draft) { return this.#read(() => this.#call(scope, 'review', {draft})) }
+  review(scope, draft) { return this.#read(async () => sending(await this.#call(scope, 'review', {draft}))) }
   async commit(scope, draft) { const out = await this.#call(scope, 'commit', {draft}); return {...out, count: tally(out.added, this.literalKind)} }
   discard(scope, draft) { return this.#call(scope, 'discard', {draft}) }
   export(scopes, target) {
@@ -363,7 +365,7 @@ class Guard {
         if (!out.draft) throw failure()
         const review = await this.#rpc('review', {scope, draft: out.draft, preview: true})
         if (batch.some(f => typeof review.previews?.[f.id] !== 'string')) throw failure()
-        return review
+        return sending(review)
       }
       const old = draft ? (await this.#rpc('review', {scope})).pairs : undefined, before = old?.length
       // 양식은 학교 AI에 다시 보내지 않고, 양식 때문에 매번 민감하다고 알리지 않는다.

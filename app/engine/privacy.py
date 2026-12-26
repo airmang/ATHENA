@@ -92,6 +92,8 @@ PATTERNS = [
     ("번호", re.compile(r"(?<!\d)(?P<v>\d{1,2}반\s*\d{1,2}번)(?!째|\s*문)")),
     ("생년월일", re.compile(r"(?:생년월일|(?<!발)생일|출생\s?(?:날짜|일)?)(?:은|이)?\s*[:：]?\s*(?P<v>\d{2,4}[-./년]\s?\d{1,2}[-./월]\s?\d{1,2}일?|(?:19|20)?\d{6}(?!\d|-))")),
 ]
+# 생년월일에서 가릴 해. 달과 날은 보내야 AI가 생일표를 만든다(선생님 결정 2026-12-26). 날짜 말고 다른 글이 든 값은 통째로 가린다. 다섯 자리 수는 앞의 0이 빠진 090304인지 엑셀이 날짜를 세는 40304인지 가를 수 없고, 요일은 해를 알려 주어 그것도 통째로 가린다.
+BORN = re.compile(r"((?:19|20)?\d\d)(?:\s?[-./년·–．]\s?(?:0?[1-9]|1[0-2])\s?[-./월·–．]\s?(?:0?[1-9]|[12]\d|3[01])|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))\s?일?\.?(?:[ T]00:00(?::00)?)?\s?생?\s?(?:\([음양]력?\))?")
 # 뒤에 "생"이 붙은 날짜. 이름 곁의 날짜는 이름을 찾은 뒤에 본다(_find_numbers). 그냥 옛 날짜(법령, 고시, 역사)는 생일로 보지 않는다.
 _DAY = r"\d{2}\s?[-./년]\s?\d{1,2}\s?[-./월]\s?\d{1,2}(?!\d)일?"
 # 이름 곁의 날짜. 연도가 두 자리면 0으로 시작하거나 '10.03.04'처럼 자리를 채워 적은 것만 본다('10/5/8'은 점수다). 뒤에 '임용', '자', '~', '09:30' 같은 것이 오면 그 일의 날짜다.
@@ -155,14 +157,16 @@ def _branches(parts: list[tuple[str, str, str, str]], depth: int = 1) -> str:
 
 
 # 가명의 꼴. [학생1], [학생이름1], [학번1]. 서류가 사람을 부르는 "학생 A", "가해 관련 학생 B"와 겹치지 않게 대괄호와 숫자로만 준다.
-KINDS = ["학생", "교사", "보호자", "학생이름", "교사이름", "보호자이름", *HEADS, "카드", "번호", "학번자리", "표기"]
+KINDS = ["학생", "교사", "보호자", "학생이름", "교사이름", "보호자이름", *HEADS, "생년", "카드", "번호", "학번자리", "표기"]
 PEOPLE = r"(?:학생|교사|보호자|이름)(?:이름)?"
 FAKE = r"\[[^\W\d_]+[1-9][0-9]{0,5}\]"
 # 예전 판이 준 학생A, A학생. 하던 일의 이름표에 적혀 있는 것만 글자 그대로 되돌린다.
 OLD = r"(?:학생|교사|보호자|이름)[A-Z]+|[A-Z]+(?:학생|교사|보호자|이름)"
 SHOWN = re.compile(f"({FAKE})")
+MONTHDAY = r"\[생년\d+\]\d{4}(?!\d)"  # 해만 가리고 남은 '[생년1]1224'의 1224는 학번이 아니다
+SENT = re.compile(f"({MONTHDAY}|{FAKE})")
 # AI가 "[학생 1]", "[학생1, 학생2]", "［학생1］", "\[학생1\]"처럼 조금 다르게 쓴 것까지. 문서의 "[붙임1]"은 아니다.
-ITEM = rf"(?:{PEOPLE}|전화|학번(?:자리)?|번호|전자우편|주소|생년월일|주민번호|계좌|카드|표기)[ \u00a0]?[1-9][0-9]{{0,5}}"
+ITEM = rf"(?:{PEOPLE}|전화|학번(?:자리)?|번호|전자우편|주소|생년(?:월일)?|주민번호|계좌|카드|표기)[ \u00a0]?[1-9][0-9]{{0,5}}"
 _ITEMS = rf"[ \u00a0]*{ITEM}(?:[ \u00a0]*[,，·/~∼〜-][ \u00a0]*(?:{ITEM}|[1-9][0-9]{{0,5}}))*[ \u00a0]*"
 LOOSE = re.compile(rf"\\\[({_ITEMS})\\\]|[\[［〔]({_ITEMS})[\]］〕]")  # 〔학생1〕은 엑셀의 시트 이름에 적는 꼴이다
 # 뒤에 조사가 하나 더 붙은 "[학생1]와의", "[학생1]로는"도 본다.
@@ -226,7 +230,7 @@ class Book:
             others = {p["real"][_surname(p["real"]):] for real, p in self._real.items() if p["kind"] in PERSON and not p.get("given") and real not in self.keep}
             self._real = {real: p for real, p in self._real.items() if real not in self.keep and not (p.get("given") and p["fake"].replace("이름", "", 1) in opened and real not in others)}
         self._fake = {p["fake"]: p for p in self.pairs}
-        self._count = Counter(p["kind"] for p in self.pairs)
+        self._count = Counter("생년" if p.get("year") else p["kind"] for p in self.pairs)
         self._found = self._amounts = None
         old = sorted((p["fake"] for p in self.pairs if re.fullmatch(OLD, p["fake"])), key=len, reverse=True)
         shape = FAKE + "".join(f"|{'(?<![A-Za-z])' * fake[0].isascii()}{re.escape(fake)}(?![A-Za-z])" for fake in old)
@@ -288,7 +292,10 @@ class Book:
         """unsure: 이름 칸이나 호칭 없이 모델만 보고 받은 말. 확인 창에서 교사가 먼저 보게 한다."""
         value = value.strip()
         if explicit and value in self._real:
-            self._real[value]["explicit"] = True
+            if self._real[value].get("year"):  # 해만 가리던 생일을 가리라고 했다. 이미 보낸 표시는 두고 새로 통째로 가린다
+                del self._real[value]
+            else:
+                self._real[value]["explicit"] = True
             self._found = None
         if not value or value in self._real or value in self.keep or value in self.short or value in self._fake:
             return
@@ -296,7 +303,8 @@ class Book:
         self._amounts = None
         if any((m[1] or m[3]) in self._fake for m in self._fakes.finditer(value)):
             return
-        base = role if kind == "이름" else kind
+        year = BORN.fullmatch(value) if kind == "생년월일" and not explicit else None
+        base = "생년" if year else role if kind == "이름" else kind
         n = self._count[base]
         if given and (given in self._fake or self._used(given)):
             given = ""  # 문서에 원래 있던 표기와 겹치면 따로 새 가명을 준다
@@ -305,7 +313,7 @@ class Book:
             if fake not in self._fake and (given or not self._used(fake) and not self._used(f"[{base}이름{n + 1}]")):
                 break
             n += 1
-        pair = {"kind": base, "fake": fake, "real": value} | ({"number": True} if number else {}) | ({"given": True} if given else {}) | ({"unsure": True} if unsure else {})
+        pair = {"kind": kind if year else base, "fake": fake, "real": value} | ({"year": year[1]} if year else {}) | ({"number": True} if number else {}) | ({"given": True} if given else {}) | ({"unsure": True} if unsure else {})
         if explicit:
             pair["explicit"] = True
         self.pairs.append(pair)
@@ -454,14 +462,15 @@ class Book:
 
         def put(m):
             pair = self._real.get(m[0]) or self._joined.get(re.sub(r"\s", "", m[0])) or self._real[re.sub("[ \u00a0]", "", m[0])]
+            year = pair.get("year", "")
             if trace:
                 edges, spans = trace
-                spans.append([edges[start + m.start()], edges[start + m.end()], pair["real"]])
-            return pair["fake"]
+                spans.append([edges[start + m.start()], edges[start + (m.start() + len(year) if year else m.end())], pair["real"]])
+            return pair["fake"] + m[0][len(year):] * bool(year)
 
         out, rest = [], ""  # 이미 넣은 표시는 다시 보지 않는다. 안 그러면 [학번41]의 41이 또 바뀐다. '[가동1]'처럼 표시를 닮은 글은 그냥 글이다.
-        for part in SHOWN.split(text):
-            if part in self._fake or part in self.seen and part[1:-1].rstrip("0123456789") in KINDS and not rule.search(part[1:-1]):  # 원래 적힌 [학번20315]의 20315가 가릴 값이면 가린다
+        for part in SENT.split(text):
+            if part[:part.find("]") + 1] in self._fake or part in self.seen and part[1:-1].rstrip("0123456789") in KINDS and not rule.search(part[1:-1]):  # 원래 적힌 [학번20315]의 20315가 가릴 값이면 가린다
                 out += [rule.sub(put, rest), part]
                 start += len(rest) + len(part)
                 rest = ""
@@ -524,7 +533,7 @@ class Book:
 
     def quoted(self, text: str, quote) -> str:
         """그대로 넣으면 문법이 깨질 값(따옴표가 든 이름 따위)만 quote로 적어 먼저 채운다."""
-        return self._swap(text, lambda p, m: quote(p["real"]) + (m[2] or "") if not p.get("literal") and quote(p["real"]) != p["real"] else m[0])
+        return self._swap(text, lambda p, m: quote(p["real"]) + (m[2] or "") if not p.get("literal") and not p.get("year") and quote(p["real"]) != p["real"] else m[0])
 
     def unmask(self, text: str, literal: bool = True) -> str:
         """이름에 맞춰 조사도 고친다. 놓은 그대로인 줄(plain)의 조사는 원래 글의 것이라 고치지 않는다."""
@@ -557,12 +566,12 @@ class Book:
 
     def _back(self, text: str, literal: bool, asis: bool) -> str:
         if asis:
-            return self._swap(text, lambda pair, m: m[0] if pair.get("literal") and not literal else pair["real"] + (m[2] or ""))
+            return self._swap(text, lambda pair, m: m[0] if pair.get("literal") and not literal else _hid(pair) + (m[2] or ""))
 
         def back(pair, m):
             if pair.get("literal") and not literal:
                 return m[0]
-            real, josa = pair["real"], re.sub(f"^{CLOSE}", "", m[2] or "")
+            real, josa = _hid(pair), re.sub(f"^{CLOSE}", "", m[2] or "")
             marks = (m[2] or "").removesuffix(josa)
             if pair["kind"] not in PERSON:  # PDF의 좁은 칸에서 줄이 갈린 주소와 번호는 새 글에서 잇는다
                 real = re.sub("<br ?/?>", "", re.sub(r"(?<=[가-힣])<br ?/?>(?=\d)", " ", real))
@@ -599,6 +608,21 @@ class Book:
             temporary = self.path.with_suffix(".tmp")
             settle(temporary, json.dumps({"주의": "실명이 든 파일입니다. 다른 사람이나 AI에게 보내지 마세요.", "pairs": self.pairs, "keep": self.keep, "seen": self.seen, "plain": sorted(self.plain), "links": sorted(self.links), "coded": self.coded, "exact": self.exact, "commits": self.commits, "read": self.read, "named": self.named}, ensure_ascii=False, indent=1))
             patient(lambda: os.replace(temporary, self.path))
+
+
+def _hid(pair: dict) -> str:
+    """표시 자리에 되돌릴 글. 생년월일은 해만 가렸다."""
+    return pair.get("year") or pair["real"]
+
+
+def shown_as(pair: dict) -> str:
+    """값 자리에 실제로 나가는 글. 생년월일은 "[생년1]-07-09"이다."""
+    return pair["fake"] + pair["real"][len(pair.get("year", pair["real"])):]
+
+
+def numbered(book: Book) -> dict[str, int | float]:
+    """숫자 칸에 놓인 표시와 원래 수."""
+    return {shown_as(p): json.loads(p["real"]) for p in book.pairs if p.get("number") and NUMBER.fullmatch(p["real"])}
 
 
 def _decoded(url: str) -> str:
@@ -708,7 +732,7 @@ def find(book: Book, texts: list[str], tables: list[list[list]], where: tuple[li
                 at += len(v) + 3
             at -= 2 if line else -1  # 마지막 칸 뒤에는 " | "가 아니라 줄바꿈이 온다
     names.places = _places(tables)
-    typed = [grid for t in texts for grid in _written_tables(t, commas=True)]  # 엑셀에서 복사해 말에 붙인 표
+    typed = [grid for t in texts for grid in _written_tables(t, commas=True)]  # 쉼표나 탭으로 말에 적은 표
     halves = dict.fromkeys(pair for grid in [*tables, *typed] for pair in split_names(grid).values())
     for last, name in halves:
         book.add(last + name, "이름")
@@ -762,6 +786,12 @@ def find(book: Book, texts: list[str], tables: list[list[list]], where: tuple[li
     _find_seated(book, names)
     book.link_given(names)
     _find_variants(book, [t for t in raw if "<br" in t])
+    people = [p["real"] for p in book.pairs if p["kind"] in PERSON]
+    for n, (text, given) in enumerate(zip(lines, raw)):  # 엑셀에서 복사해 말에 붙인 명단에서도 번호, 주소, 생년월일은 머리글을 읽고 찾는다. 사람도 없고 개인정보 머리글도 하나뿐인 표의 '주소'는 셀이나 웹의 주소이기 쉬워 읽지 않는다. 파일의 글은 줄마다 따로라 한 줄짜리이고, 표는 위에서 보았다
+        for grid, cells in zip(_written_tables(text, pasted=True), _written_tables(given, pasted=True)) if "\n" in text else ():
+            heads = {kind for row in grid for v in row for kind, rule in [("이름", STRICT), *HEADS.items()] if len(v) < 15 and rule.search(re.sub(r"\s", "", v))}
+            if len(grid) > 1 and (len(heads) > 1 or any(name in v for row in grid for v in row for name in people)):
+                _find_table(book, names.only(where[0][n]) if where else names, grid, cells, people_too=False)
     _find_numbers(book, lines + mixed, tables)
     return names
 
@@ -961,11 +991,12 @@ def _find_numbers(book: Book, lines: list[str], tables: list[list[list]] = ()) -
                         years.setdefault(parts("|".join(str(v) for v in row if v is not None)), set()).add(year)
     dated = lambda line: re.sub(rf"(?<!\d)(?:{'|'.join(years[key])})(?!\d)", "해", line) if (key := parts(line)) in years else line
     alive = lambda m: m[0] if not 40 <= int(m[2]) - int(m[1]) <= 120 else "()"  # '담임 최민재(2301~2328)'은 맡은 반의 학번이다
+    born = lambda text: re.sub(MONTHDAY, lambda m: m[0][:-4], text)
     for text in lines:  # 이름과 나란히 적은 네 자리에서 여섯 자리 번호는 학번으로 본다
-        masked = re.sub(r"^0\d{4}(?=\| )", "", book.mask(text), flags=re.M)  # 에이전트가 파일을 읽어 줄 때 붙이는 줄 번호 "00002| "는 뺀다
+        masked = re.sub(r"^0\d{4}(?=\| )", "", born(book.mask(text)), flags=re.M)  # 에이전트가 파일을 읽어 줄 때 붙이는 줄 번호 "00002| "는 뺀다
         read.append(masked)
         if years:
-            masked = re.sub(r"^0\d{4}(?=\| )", "", book.mask("\n".join(map(dated, text.split("\n")))), flags=re.M)
+            masked = re.sub(r"^0\d{4}(?=\| )", "", born(book.mask("\n".join(map(dated, text.split("\n"))))), flags=re.M)
         masked = re.sub(r"\(\s?(1\d{3}|20\d\d)\s?[-~∼–]\s?(\d{4})\s?\)", alive, masked)  # '김정호(1804~1866)'는 태어나고 죽은 해다
         number = r"(?<![\d.-])(?<!\d,)((?!(?:19|20)\d{2}(?!\d))\d{4,12})(?![\d,.-]*\d|\s*(?:원|명|개|년))"
         for m in re.finditer(fake + r"(?:\s?(?:학생|[군양](?![가-힣])))?(?:[\s|/:(,—·-]{1,6}|_?(?=" + SEAT4 + r"(?![\d가-힣])))" + number + "|" + number + r"(?:[\s|/:),—·-]{1,6}|(?<=(?<!\d)" + SEAT4 + ")_?)" + fake, masked):
@@ -1080,8 +1111,8 @@ def split_names(grid: list[list]) -> dict[tuple[int, int], tuple[str, str]]:
     return out
 
 
-def _find_table(book: Book, names: ner.Names, grid: list[list], written: list[list], source: str = "") -> None:
-    """written은 줄이 갈린 말을 잇지 않은, 적힌 그대로의 표다. 번호와 주소는 그대로 외워야 글에서 찾는다. source는 그 표가 든 파일의 이름이다. 머리글이 '이름'뿐인 '교사 명단'의 사람은 교사다."""
+def _find_table(book: Book, names: ner.Names, grid: list[list], written: list[list], source: str = "", people_too: bool = True) -> None:
+    """written은 줄이 갈린 말을 잇지 않은, 적힌 그대로의 표다. 번호와 주소는 그대로 외워야 글에서 찾는다. source는 그 표가 든 파일의 이름이다. people_too가 아니면 말에 붙인 표라, 이름 열은 읽지 않고 주소 열은 주소로 읽히는 칸이 있을 때만 읽는다. 머리글이 '이름'뿐인 '교사 명단'의 사람은 교사다."""
     staff = re.search(r"(?:교사|교원|교직원|강사)[ _]?(?:명단|명부|명렬표?|연락처|연락망|조직도?|현황)", source) and not re.search(r"학생|학부모", source)  # '교사 추천 명단'이나 '담임 상담 명단'의 사람은 학생일 수 있다
     role = lambda title: "교사" if staff and _role(title) == "학생" and not re.search("학생|자녀", title) else _role(title)
 
@@ -1125,6 +1156,8 @@ def _find_table(book: Book, names: ner.Names, grid: list[list], written: list[li
         return alike * 2 < len(words) or alike < 2 and whole
 
     def take(kind, title, at, label=False, data=False):
+        if kind == "이름" and not people_too:
+            return
         # label: 값이 아니라 다른 칸의 이름표일 수 있는 자리. '성명 | (빈칸)' 아래의 '기간' 같은 말이라 모델이 이름이라고 할 때만 받는다.
         value = (grid if kind == "이름" else written)[at[0]][at[1]]
         text = str(value if value is not None else "").strip()
@@ -1198,8 +1231,10 @@ def _find_table(book: Book, names: ner.Names, grid: list[list], written: list[li
             # 옆에 적는 양식이면 아래 칸은 다른 이름표다. '{{이름}}'은 값이 아니라 값이 들어갈 자리라 빈칸과 같다. 아래가 대부분 이름이면 명단이다.
             form = right is not None and (not right or "{{" in right or names.chance(right) >= SURE) and few(r + 1, c)
             column = again.get((r, c)) or r + 1 < len(grid) and c < len(grid[r + 1]) and "{{" in str(grid[r + 1][c] or "")  # 아래 칸들에서 찾은 값. 아래가 값이 들어갈 자리여도 옆 칸은 머리글이다
+            below = [str(line[c]) for line in grid[r + 1:] if c < len(line)]
+            skip = (r, c) in again or aside(kind, right, r, c) or kind == "주소" and not people_too and not any(fits(kind, v) for v in below)
             same, last = [], r
-            for at, below in enumerate(grid[r + 1:] if (r, c) not in again and not aside(kind, right, r, c) else (), r + 1):
+            for at, below in enumerate(() if skip else grid[r + 1:], r + 1):
                 # 명단의 이름 열 아래에 머리글처럼 보이는 말('주소담')이 있을 때, 그 줄이 옆 줄과 같은 꼴(어느 칸이 숫자이고 글인지)이면 그 줄의 이름이다.
                 # 꼴이 다르면 명단이 끝나고 '현주소' 같은 다른 이름표가 시작된 것이다.
                 near = grid[at - 1] if at - 1 > r else grid[at + 1] if at + 1 < len(grid) else []
@@ -1653,11 +1688,24 @@ def _html_table(text: str) -> list[list[str]]:
     return [[grid.get((r, c), "") for c in range(width)] for r in range(len(lines))]
 
 
-def _written_tables(text: str, commas: bool = False) -> list[list[list]]:
-    """글에 |나 탭으로 적은 표와 <table>. commas면 쉼표로 적은 줄도 본다."""
-    rows, tables = [], [_html_table(found[0]) for found in re.finditer(r"<table\b.*?</table>", text, re.S | re.I)]
+INNER = re.compile(r"<table\b(?:(?!<table\b).)*?</table>", re.S | re.I)  # 안에 다른 표가 없는 표
+
+
+def _written_tables(text: str, commas: bool = False, pasted: bool = False) -> list[list[list]]:
+    """글에 |나 탭으로 적은 표와 <table>. commas면 쉼표로 적은 줄도 본다. pasted면 말에 붙인 글이라, 엑셀이 줄바꿈 든 칸을 따옴표로 싼 것과 '이름 | 주소'처럼 바깥 줄 없는 두 칸도 본다."""
+    rows, tables, html = [], [], text
+
+    def one(m):  # 안쪽 표부터 읽고, 그 자리에는 적힌 값만 남긴다. 웹 화면을 인쇄한 PDF는 칸마다 테두리가 따로 있어 칸 안의 표로 읽힌다
+        tables.append(_html_table(m[0]))
+        return "".join(f"<p>{piece}</p>" for row in tables[-1] for value in row for piece in value.split(PIECE) if piece)
+    while "<table" in html.lower():
+        html, found = INNER.subn(one, html)
+        if not found:
+            break
+    if pasted:
+        text = re.sub(r'(?:^|(?<=\t))"([^"\t]*\n[^"\t]*)"(?=\t|$)', lambda m: m[1].replace("\n", "\0"), text, flags=re.M)
     for line in [*text.splitlines(), ""]:
-        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.count("|") >= 2 else line.split("\t") if "\t" in line else line.split(",") if commas and "," in line else None
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.count("|") >= 2 - pasted else [c.replace("\0", "\n") for c in line.split("\t")] if "\t" in line else line.split(",") if commas and "," in line else None
         if cells:
             rows.append(cells)
         elif rows:
@@ -1693,6 +1741,9 @@ def _extract(ext: str, name: str, data: bytes) -> tuple[list[str], list[list[lis
         return [own_text(node) for node in _nodes(document).values()] + _aside(data), tables
     if ext == ".xlsx":
         (book, grids), (more, inner) = sheets(xlsx.bare(data)), _inner(data)
+        written = lambda row: tuple(str(v) for v in row if v not in (None, ""))
+        known = {written(row) for grid in grids for row in grid}  # 피벗에는 시트에 있는 줄이 한 번 더 들어 있다. 시트에 없는 것만 본다
+        inner += [grid for old in _pivots(data) if len(grid := [old[0], *(row for row in old[1:] if written(row) not in known)]) > 1]
         cells = [c for sheet in book.worksheets for c in sheet._cells.values()]
         words = [str(c.value) if isinstance(c.value, str) else c.value.text or "" for c in cells if isinstance(c.value, str) or hasattr(c.value, "text")]
         there = set(words)  # 수식이 만든 글은 저장된 값에만 있다
@@ -1720,6 +1771,7 @@ def _aside(data: bytes) -> list[str]:
                 found += [field for field in re.findall(r'<hp:fieldBegin [^<>]*\bname="([^"<>]+)"', text) if not PLAIN.fullmatch(field)]  # 수로만 된 이름은 바꾸지 않는 속성이다(_zip_texts)
                 found += ["작성자: " + who for who in re.findall(r'<hp:stringParam name="Author"[^<>]*>([^<>]+)<', text)]
                 found += re.findall(r"<hp:t(?: [^<>]*)?>([^<>]+)<", text) if "masterpage" in name.lower() else []
+                found += re.findall(r'<hp:listItem\b[^<>]*?\b(?:displayText|value)="([^"<>]*\d{4}[^"<>]*)"', text)
                 found += [a or b for a, b in re.findall(r'<hp:(?!t[ >])[^<>]*[^/<>]>([^<>]*[가-힣][^<>]*)<|(?<!font)(?<!fontName)(?<!fontStyle)="([^"<>]*[가-힣][^"<>]*)"', text)]  # 글맵시, 덧말, 입력틀, 책갈피처럼 문단 밖에 적힌 한글. 자리를 하나씩 적지 않고 글꼴만 뺀다(cells.drawn처럼)
             elif re.fullmatch(r"Chart/[^/]+\.xml", name, re.I):
                 found += re.findall(r"<(?:a:t|c:v)>([^<>]+)<", file.read(name).decode("utf-8"))
@@ -1761,6 +1813,46 @@ def unread(path: Path) -> list[str]:
     return sorted(found)
 
 
+CHOICE = re.compile(r"<(?:\w+:)?(?:listItem|listEntry|dropDownList|comboBox)\b[^<>]*>")  # 워드와 한글의 고르기 목록. 여기 적힌 수는 크기가 아니라 사람이 고를 글이다
+
+
+def _pivot(text: str, change, number) -> str:
+    """피벗이 저장해 둔 자료의 수와 날짜. 가리면 글이 되고, 되돌리면 다시 수와 날짜가 된다.
+    가릴 값이 든 가장 작은 값과 큰 값, 묶은 첫 값과 끝 값은 수로만 적을 수 있어 지우고, 엑셀이 열 때 다시 셈하게 한다."""
+    def put(m):
+        old = unescape(m[4])
+        if (new := change(old)) == old:
+            return m[0]
+        kind = "s" if FAKES.search(new) else "n" if number and isinstance(number(old, None), (int, float)) else "d" if re.fullmatch(r"\d{4}-\d\d-\d\dT[\d:.]+", new) else m[2]
+        return f"<{m[1]}{kind}{m[3]}{escape(new)}{m[5]}"
+    made = re.sub(r'<((?:\w+:)?)([nds])(\b[^<>]*?\bv=")([^"]*)("[^<>]*/>)', put, text)
+    edge = re.compile(r' (?:min|max|start|end)(?:Value|Date|Num)="([^"]*)"')
+
+    def wipe(m):  # 하나라도 가릴 값이면 그 열의 것을 모두 지운다. 묶은 끝 날짜는 가장 늦은 생일의 다음 날이라 해를 알려 준다
+        if all(change(v) == v for v in edge.findall(m[0])):
+            return m[0]
+        return re.sub(r'(<(?:\w+:)?s\b[^<>]*\bv="&[lg]t;)[^"]*', r"\1", edge.sub("", m[0]))
+    bare = re.sub(r"<((?:\w+:)?cacheField)\b.*?</\1>", wipe, made, flags=re.S)
+    return made if bare == made else re.sub(r"(<(?:\w+:)?pivotCacheDefinition\b)", r'\1 refreshOnLoad="1"', re.sub(r' refreshOnLoad="[^"]*"', "", bare), count=1)
+
+
+def _pivots(data: bytes) -> list[list[list]]:
+    """피벗이 저장해 둔 자료를 표로. 원본 시트를 지운 뒤에도 여기에는 남아 있다."""
+    grids, parts = [], xlsx._parts(data)
+    value = lambda node: None if node.tag.endswith("}m") else float(v) if node.tag.endswith("}n") and (v := node.get("v")) else (node.get("v") or "").replace("T00:00:00", "")
+    for name in parts:
+        if not (m := re.fullmatch(r"xl/pivotCache/(pivotCacheDefinition\d*\.xml)", name)):
+            continue
+        fields = xlsx._xml(parts[name]).findall(f"{xlsx.MAIN}cacheFields/{xlsx.MAIN}cacheField")
+        shared = [[value(node) for node in field.iterfind(f"{xlsx.MAIN}sharedItems/*")] for field in fields]
+        heads = [field.get("name") for field in fields]
+        linked = re.search(r"pivotCacheRecords\d*\.xml", parts.get(f"xl/pivotCache/_rels/{m[1]}.rels", b"").decode("utf-8"))
+        records = linked and parts.get(f"xl/pivotCache/{linked[0]}")
+        rows = [[shared[c][int(node.get("v"))] if node.tag.endswith("}x") else value(node) for c, node in enumerate(row)] for row in xlsx._xml(records)] if records else [*map(list, zip_longest(*shared))]
+        grids.append([heads, *([int(v) if isinstance(v, float) and v.is_integer() else v for v in row] for row in rows)])
+    return grids
+
+
 def _zip_texts(data: bytes, change, parts: dict[str, bytes] = {}, final=False, seal="", number=None) -> bytes:
     """문단으로 잡히지 않는 글(미리보기 글, 바탕쪽, 작성자 정보)까지 바꾼다.
     첫 쪽을 찍어 둔 미리보기 그림은 글을 바꾸어도 원래 글이 그대로 보이므로 뺀다. 한글의 미리보기 글은 본문에서 지운 옛 글이 남아 있기도 해서 비운다.
@@ -1784,6 +1876,9 @@ def _zip_texts(data: bytes, change, parts: dict[str, bytes] = {}, final=False, s
                     else (lambda m: PLAIN.fullmatch(m[2]) and not re.match(r"<(?:\w+:)?(?:t|delText|v)\b", m[1])) if info.filename.startswith("word/") else (lambda m: False)  # 워드는 그림의 자리와 크기를 글로 적는다
                 new = text
                 if change:
+                    if info.filename.startswith("xl/pivotCache/"):
+                        new = _pivot(new, change, number)
+                    new = CHOICE.sub(lambda m: re.sub(r'(\b(?:displayText|value|lastValue|selectedValue|val)=")([^"]*)', lambda v: v[1] + escape(change(unescape(v[2]))), m[0]), new)
                     if number and info.filename.startswith("xl/worksheets/"):  # 학번이 수인 칸과 견주거나 그 칸에서 찾는 "[학번1]"은 따옴표를 떼고 수로 되돌린다. LEFT(A2,5)="[학번1]"처럼 글과 견주는 것과 이어 붙이는 글은 그대로 둔다
                         area = r"\$?[A-Z]{1,3}(?:\$?\d+)?"
                         plain = lambda m: m[1] + str(v) if isinstance(v := number(m[2], None), (int, float)) else m[0]
@@ -2436,7 +2531,7 @@ def _restorer(book: Book, literal: bool = False, links: re.Pattern = FILE_LINKS)
 
     def coded(m):  # 코드가 "[학생1].html"을 가리키는 링크를 퍼센트로 적었다. 파일 이름은 실명으로 돌아오므로 함께 돌린다
         pair = book._fake.get(unquote(m[0]))
-        return quote(pair["real"]) if pair and not pair.get("literal") else m[0]
+        return quote(_hid(pair)) if pair and not pair.get("literal") else m[0]
 
     def link(piece):
         if (real := book.link(piece)) is None:
@@ -2488,7 +2583,7 @@ def _rendered(book: Book, fill, rules=LINKS):
 def receive(book_path: str, texts: dict[str, str], files: list[dict]) -> dict:
     """AI가 만든 글과 파일에 원래 값을 채운다. files는 {path, target}."""
     book, unknown = Book(book_path), set()
-    numbers = {p["fake"]: json.loads(p["real"]) for p in book.pairs if p.get("number") and NUMBER.fullmatch(p["real"])}
+    numbers = numbered(book)
     for file in files:
         path = Path(file["path"])
         if readable(path):

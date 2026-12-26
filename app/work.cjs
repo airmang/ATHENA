@@ -3018,7 +3018,7 @@ class Works extends EventEmitter {
       const {pairs} = out // 가리개가 초안을 미리 보며 준 짝
       if (configs.length) out.files.push(...JSON.parse(out.texts.label).map(text => ({text}))) // 설정은 양식 뒤에 온다(pendingKit)
       for (const [n, values] of settings) {
-        const file = out.files[n], masked = new Map(pairs.map(p => [p.real, p.fake]))
+        const file = out.files[n], masked = new Map(pairs.map(p => [p.real, p.sent || p.fake]))
         let i = 0
         file.name = path.basename(files[n])
         file.text = JSON.stringify(JSON.parse(file.text), (_, v) => {
@@ -3233,7 +3233,7 @@ class Works extends EventEmitter {
     if (!work.protect || !fs.existsSync(sent)) return []
     const all = fs.readdirSync(sent).map(name => fs.readFileSync(path.join(sent, name), 'utf8')).join('\n')
     const {pairs} = await this.guard.review(work.id)
-    return pairs.filter(p => p.kind !== this.guard.literalKind && (p.fake.startsWith('[') ? all.includes(p.fake) : new RegExp(`(?<![A-Z])${p.fake}(?![A-Z])`).test(all))).map(({real, fake}) => ({real, fake, ...(work.free?.includes(real) && {free: true})})) // free: 이 일에서 풀어 지금은 가리지 않는 말
+    return pairs.filter(p => p.kind !== this.guard.literalKind && (p.fake.startsWith('[') ? all.includes(p.fake) : new RegExp(`(?<![A-Z])${p.fake}(?![A-Z])`).test(all))).map(({real, fake, sent}) => ({real, fake: sent || fake, ...(work.free?.includes(real) && {free: true})})) // free: 이 일에서 풀어 지금은 가리지 않는 말
   }
   // 일한 과정을 차례대로. sent가 없으면 지금 하는 일의 것이다. 적어 두기 전의 일은 쓴 도구의 기록에서 만든다(도중에 한 말은 없다). 원래 이름은 여기서만 채운다.
   async steps(id, sent) {

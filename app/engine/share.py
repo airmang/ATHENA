@@ -214,7 +214,7 @@ def pack(folder: str, target: str = "", roster: str = "", seal: str = "") -> dic
     _check_files((at, len(data)) for at, data in out.items())
     name = _skill_name(out["SKILL.md"].decode("utf-8"))
     if not target:
-        return {"found": found, "pairs": [{"real": p["real"], "fake": p["fake"]} for p in book.pairs if not p.get("given")], "name": name, "seal": _seal(files, listed)}
+        return {"found": found, "pairs": [{"real": p["real"], "fake": privacy.shown_as(p)} for p in book.pairs if not p.get("given")], "name": name, "seal": _seal(files, listed)}
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as box:
         for at, data in out.items():
             box.writestr(f"{name}/{at}", data)

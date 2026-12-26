@@ -212,6 +212,8 @@ def extract(data: bytes) -> tuple[list[str], list[list[list]]]:
             for key, value in node.items():
                 if key == W + "author":
                     more.append("작성자: " + value)
+                elif kind in ("listItem", "listEntry") and re.search(r"\d{4}", value):  # 고르기 목록에 적힌 학번
+                    more.append(value)
                 elif kind != "rFonts" and re.search(r"[가-힣@]|\d-\d{3,4}-\d{4}(?![\w-])|^tel:", shown := unquote(unescape(value))):  # 주소는 퍼센트로 적힌 글자를 풀어 읽는다
                     more.append(shown)
     if not found:  # 다른 이름 공간으로 적은 문서(엄격한 OOXML)는 글을 놓친 채 지나가면 안 된다

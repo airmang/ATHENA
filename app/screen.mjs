@@ -2360,7 +2360,7 @@ const refusing = () => !$('notice').hidden && refusal && $('notice').firstChild?
 function refuse(why) { notice(refusal = refusing() ? `${refusal}\n${why}` : why, true) }
 const questions = (out, ignored, hide = []) => (out.questions || []).filter(q => !ignored.includes(q.key || q.word) && (q.split || !hide.includes(q.word))) // key: 줄이 갈린 말은 앞뒤 글까지 같아야 같은 물음이다
 // 파일에서 실제로 가린 것을 종류별로 센다. 성을 뗀 표시([학생이름1])는 같은 사람이고, 문서에 원래 적힌 [택1]은 세지 않는다.
-const KIND = {전화: '연락처', 전자우편: '이메일', 학번자리: '번호'}
+const KIND = {전화: '연락처', 전자우편: '이메일', 학번자리: '번호', 생년: '생년월일'}
 // bared: 그림째 가는 사진. 읽은 글자에서 찾은 것이 그림에서는 가려지지 않는다
 function hidden(out, files, bared = false) {
   const kinds = new Map([['이름', new Set()]])
@@ -2559,7 +2559,7 @@ function review(ask, {keep = false, scheduled = false, bound = false, hide = [],
       }
       // 잘못 바꾸기 쉬운 것은 이름이라 이름을 앞에 둔다
       const digits = p => /\d/.test(p.real) ? 1 : 0
-      box.querySelector('table').replaceChildren(...[...out.pairs].sort((a, b) => digits(a) - digits(b)).map(p => { const row = el('tr'), cell = el('td'); if (!keep) cell.append(el('button', '가리지 않기', {type: 'button', onclick: () => { release(p.real) }})); row.append(el('td', p.real), el('td', p.fake), cell); return row }))
+      box.querySelector('table').replaceChildren(...[...out.pairs].sort((a, b) => digits(a) - digits(b)).map(p => { const row = el('tr'), cell = el('td'); if (!keep) cell.append(el('button', '가리지 않기', {type: 'button', onclick: () => { release(p.real) }})); row.append(el('td', p.real), el('td', p.sent || p.fake), cell); return row }))
       box.querySelector('details').hidden = !out.pairs.length; box.querySelector('.find').hidden = out.pairs.length < 10; box.querySelector('.find').oninput()
       if (!later.has(seat)) box.removeAttribute('aria-busy')
       box.querySelector('.go').disabled = false

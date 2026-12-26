@@ -282,6 +282,11 @@ test('빈 자리에서 밑줄만 봐도 범위나 명단 설정을 만들지 않
   }
 })
 
+test('해만 가린 생년월일은 화면에 실제로 나간 글로 보인다', async t => {
+  const works = setup(t), {pairs} = await works.guard.mask('해', {texts: {m: '이름\t생년월일\n김민준\t2014-07-09\n이서연\t20141224'}, draft: true})
+  assert.deepEqual(pairs.filter(p => p.kind === '생년월일').map(({real, fake, sent}) => [real, fake, sent]),
+    [['2014-07-09', '[생년1]', '[생년1]-07-09'], ['20141224', '[생년2]', '[생년2]1224']])
+})
 test('밑줄은 보내며 바뀌는 자리만 UTF-16으로 짚고 디스크와 자료 초안을 그대로 둔다', async t => {
   const works = setup(t), {guard, root} = works, id = 'main'
   const disk = () => fs.readdirSync(path.dirname(root), {recursive: true}).map(name => {

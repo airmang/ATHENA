@@ -627,12 +627,12 @@ def test_되돌린_이름에_빗금이_있어도_지정한_폴더에만_쓴다(t
     call = start(tmp_path / "home")
     scope = {"scope": "일"}
     call("scope/open", scope)
-    masked = call("mask", {**scope, "texts": {"m": "생년월일 2012/03/04"}})
+    masked = call("mask", {**scope, "texts": {"m": "담당 김하늘/이서준"}, "hide": ["김하늘/이서준"]})
     src = tmp_path / "글.txt"
     src.write_text("내용", encoding="utf-8")
     file = {"id": "f", "path": str(src), "out": str(tmp_path), "name": masked["texts"]["m"] + ".txt"}
     restored = call("restore", {**scope, "files": [file]})["files"][0]
-    assert "2012/03/04" in restored["name"]
+    assert "김하늘/이서준" in restored["name"]
     assert Path(restored["path"]).parent == tmp_path
 
 
