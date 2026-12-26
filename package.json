@@ -1,6 +1,6 @@
 {
   "name": "school-agent",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "아테나. 교사가 말로 학교 업무를 맡기는 데스크톱 에이전트",
   "license": "AGPL-3.0-or-later",

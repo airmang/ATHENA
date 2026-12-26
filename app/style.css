@@ -363,7 +363,9 @@ dialog { width: min(760px, 90vw); max-height: 80vh; padding: 24px; border: 1px s
   background: var(--canvas);
   -webkit-app-region: drag;
 }
-#top :is(button, a, input, select, [tabindex]), #side > header :is(button, a) { -webkit-app-region: no-drag; }
+#top :is(button, a, input, select, [tabindex]), #side > header :is(button, a), #plan { -webkit-app-region: no-drag; }
+/* 끄는 자리는 자식에게 물려지고, 위에 뜬 것도 뚫고 누르기를 가져간다. 메뉴나 창이 떠 있는 동안에는 끄는 자리를 두지 않는다 */
+body:has(:popover-open, dialog:modal) :is(#top, #rail, #side > header) { -webkit-app-region: no-drag; }
 #top::before {
   content: '';
   position: absolute;
